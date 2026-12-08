@@ -516,7 +516,12 @@ someone from the note (`namesIn` drops words like "owes"/"half"/"split") or exac
 amount -- both first, then a name, then the amount. Recording refuses: not a split charge, nothing
 outstanding, more than outstanding, a debit, a split credit, an already-linked credit, a confirmed
 refund, another currency. Deleting the charge or the credit drops its rows. Undo is
-`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. Backups carry `splitRepayments`
+`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. Each split carries `quietDays`
+(since the later of the charge and its latest repayment -- one dated before the charge doesn't
+count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
+`Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and
+shifts to stay 8px inside the screen: hung from the button's right edge it had run 70px off the left
+on a wide screen, cutting every alert's text. Backups carry `splitRepayments`
 (optional). List rows carry `owed_left` (0 once settled) and `repayment_for`.
 
 **Refunds are netted by pairing, not by recategorizing.** A refund used to count as income (the

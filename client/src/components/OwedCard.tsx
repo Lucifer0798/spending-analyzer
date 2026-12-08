@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchOwed, recordRepayment, undoRepayment } from "../api";
 import type { OwedResponse, OwedSplit } from "../types";
 import { currencyPrecise } from "../format";
@@ -6,6 +6,8 @@ import { dayMonthYear } from "../dates";
 
 interface Props {
   accountId: number | null;
+  /** Scroll here once it's loaded -- an owed alert opened the Dashboard. */
+  focus?: boolean;
 }
 
 /** Collapsed past this many -- the newest are the ones most likely still to be chased. */
@@ -20,8 +22,9 @@ const buttonClass =
  * names, or one for exactly what's outstanding) records that credit -- which then stops counting as
  * income. Each offers Undo. Renders nothing when nobody owes you anything.
  */
-export function OwedCard({ accountId }: Props) {
+export function OwedCard({ accountId, focus = false }: Props) {
   const [data, setData] = useState<OwedResponse | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
   const [partFor, setPartFor] = useState<number | null>(null);
@@ -36,6 +39,11 @@ export function OwedCard({ accountId }: Props) {
   };
 
   useEffect(load, [accountId]);
+  // The card renders nothing until the list is in, so wait for it before scrolling.
+  const loaded = data !== null;
+  useEffect(() => {
+    if (focus && loaded) cardRef.current?.scrollIntoView({ block: "start" });
+  }, [focus, loaded]);
 
   if (!data || (data.splits.length === 0 && !lastDone)) return null;
 
@@ -69,7 +77,10 @@ export function OwedCard({ accountId }: Props) {
   const shown = showAll ? data.splits : data.splits.slice(0, PREVIEW);
 
   return (
-    <div className="mt-8 rounded-lg border border-violet-200 bg-violet-50/60 p-4 dark:border-violet-900/50 dark:bg-violet-950/20">
+    <div
+      ref={cardRef}
+      className="mt-8 rounded-lg border border-violet-200 bg-violet-50/60 p-4 dark:border-violet-900/50 dark:bg-violet-950/20"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold text-violet-900 dark:text-violet-200">Owed to you</h2>
         <p className="text-sm text-violet-900 dark:text-violet-200">

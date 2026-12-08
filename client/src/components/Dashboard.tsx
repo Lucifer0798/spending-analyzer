@@ -34,6 +34,8 @@ interface Props {
   onOpenCategory: (category: string) => void;
   /** Scroll to the Challenges card -- read once at mount (an alert opened the Dashboard). */
   showChallenges?: boolean;
+  /** Scroll to the Owed to you card -- read once at mount (an owed alert opened the Dashboard). */
+  showOwed?: boolean;
   /** Narrows the shared date filter (the monthly summary's "Look at October"). */
   onOpenRange: (range: DateRangeValue) => void;
 }
@@ -212,7 +214,7 @@ function groupTotals(categoryTotals: CategoryTotal[], groupByCategory: Record<st
   return Array.from(byGroup, ([category, v]) => ({ category, total: v.total, count: v.count }));
 }
 
-export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenCategory, showChallenges = false, onOpenRange }: Props) {
+export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenCategory, showChallenges = false, showOwed = false, onOpenRange }: Props) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [predictions, setPredictions] = useState<PredictionsPayload | null>(null);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
@@ -378,7 +380,7 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
 
       {/* Split charges with money still to come back, whatever the date range -- a debt doesn't
           stop being owed because it's outside the period on screen. Renders nothing when none. */}
-      <OwedCard accountId={accountId} />
+      <OwedCard accountId={accountId} focus={showOwed} />
 
       {/* Renders nothing for "all time" or a half-open filter -- there's no defined-length
           period to compare against. */}
