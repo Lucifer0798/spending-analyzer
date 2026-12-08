@@ -183,7 +183,7 @@ server-springboot/          Spring Boot backend
     model/ dto/             Data shapes
   src/main/resources/
     db/migration/           Versioned schema migrations (V1–V30)
-  src/test/                 735 tests
+  src/test/                 737 tests
   pom.xml                   The `frontend` profile builds the client into the jar
 
 Dockerfile                  Multi-stage build producing the single deployable image
@@ -971,7 +971,7 @@ cd client && npm run lint && npm run build
 docker build -t spending-analyzer .
 ```
 
-**Tests (735).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
+**Tests (737).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
 file-parsing edge cases, merchant name cleanup, and recurring detection — including the negative
 cases that keep groceries and coffee *out* of the recurring list. A smoke test boots the whole
 application with no configuration at all, which is how CI runs it, and catches broken wiring or a failed
@@ -1048,6 +1048,8 @@ Nothing open right now — see Done below.
 
 ### Done
 
+- ~~Owed nudges in alerts~~ — a split nobody has paid toward for 30 days shows in the header's
+  alerts ("$45 still owed on TRATTORIA ROMA · Nothing for 5 weeks"), opening the Owed card
 - ~~Who owes you~~ — "Owed to you" on the Dashboard lists split charges with money still to come
   back; mark one paid back (in full or part), or pick the Zelle/Venmo it came as -- which then
   isn't counted as income. Rows show what's still owed and what a credit repaid

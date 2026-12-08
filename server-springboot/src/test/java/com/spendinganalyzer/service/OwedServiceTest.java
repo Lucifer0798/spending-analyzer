@@ -46,6 +46,19 @@ class OwedServiceTest {
     @Autowired private StatsService stats;
     @Autowired private BackupService backups;
     @Autowired private NamedParameterJdbcTemplate jdbc;
+    @Autowired private com.spendinganalyzer.repository.RefundPairRepository refundPairs;
+    @Autowired private com.spendinganalyzer.repository.TransferPairRepository transferPairs;
+
+    /** The service as of {@code today}. */
+    private OwedService on(String today) {
+        java.time.Clock clock = java.time.Clock.fixed(java.time.LocalDate.parse(today).atStartOfDay(java.time.ZoneOffset.UTC).toInstant(),
+                java.time.ZoneOffset.UTC);
+        return new OwedService(jdbc, transactions, repayments, refundPairs, transferPairs, clock);
+    }
+
+    private OwedSplit onlyAsOf(String today) {
+        return on(today).list(Account.DEFAULT_ID).splits().get(0);
+    }
 
     private long add(String date, String description, double amount, String type, String category) {
         transactions.insertBatch(List.of(new ParsedTransaction(date, description, amount, type, category)),
@@ -269,5 +282,32 @@ class OwedServiceTest {
         assertThat(ok.getStatusCode().value()).isEqualTo(200);
         assertThat(owed.list(Account.DEFAULT_ID).splits()).isEmpty();
         assertThat(api.list(null).splits()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a split quiet for 30 days is worth a nudge; a repayment since restarts the count")
+    void nudges() {
+        long id = dinner();   // 2026-05-01
+
+        assertThat(onlyAsOf("2026-05-30").quietDays()).isEqualTo(29);
+        assertThat(onlyAsOf("2026-05-30").nudge()).isFalse();
+        assertThat(onlyAsOf("2026-05-31").quietDays()).isEqualTo(30);
+        assertThat(onlyAsOf("2026-05-31").nudge()).isTrue();
+
+        owed.record(id, 10.0, null, "2026-04-29");    // dated before the charge: the charge still counts
+        assertThat(onlyAsOf("2026-05-31").quietDays()).isEqualTo(30);
+        assertThat(onlyAsOf("2026-05-31").nudge()).isTrue();
+        owed.record(id, 10.0, null, "2026-05-20");
+        assertThat(onlyAsOf("2026-06-15").quietDays()).isEqualTo(26);
+        assertThat(onlyAsOf("2026-06-15").nudge()).isFalse();
+        assertThat(onlyAsOf("2026-06-19").nudge()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a repayment recorded without a date is dated today")
+    void defaultDateIsToday() {
+        long id = dinner();
+        on("2026-07-04").record(id, 5.0, null, null);
+        assertThat(repayments.findForTransactions(List.of(id))).extracting("repaidOn").containsExactly("2026-07-04");
     }
 }

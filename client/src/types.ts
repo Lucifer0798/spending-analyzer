@@ -776,6 +776,10 @@ export interface OwedSplit {
   repayments: { id: number; amount: number; repaidOn: string; credit: Transaction | null }[];
   /** Credits that look like the repayment, likeliest first. */
   suggestions: Transaction[];
+  /** Days since anything happened on it -- the charge, or its latest repayment. */
+  quietDays: number;
+  /** Quiet long enough to be worth a reminder (the header's alerts). */
+  nudge: boolean;
 }
 
 export interface OwedResponse {

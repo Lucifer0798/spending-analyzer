@@ -7,11 +7,13 @@ import com.spendinganalyzer.repository.RefundPairRepository;
 import com.spendinganalyzer.repository.SplitRepaymentRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
 import com.spendinganalyzer.repository.TransferPairRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -59,15 +61,28 @@ public class OwedService {
     private final SplitRepaymentRepository repayments;
     private final RefundPairRepository refundPairs;
     private final TransferPairRepository transferPairs;
+    private final Clock clock;
 
+    /** Nothing on a split -- the charge or a repayment -- for this long, and it's worth a nudge. */
+    public static final int NUDGE_AFTER_DAYS = 30;
+
+    @Autowired
     public OwedService(NamedParameterJdbcTemplate jdbc, TransactionRepository transactions,
                        SplitRepaymentRepository repayments, RefundPairRepository refundPairs,
                        TransferPairRepository transferPairs) {
+        this(jdbc, transactions, repayments, refundPairs, transferPairs, Clock.systemDefaultZone());
+    }
+
+    /** Package-private: lets tests fix "today". */
+    OwedService(NamedParameterJdbcTemplate jdbc, TransactionRepository transactions,
+                SplitRepaymentRepository repayments, RefundPairRepository refundPairs,
+                TransferPairRepository transferPairs, Clock clock) {
         this.jdbc = jdbc;
         this.transactions = transactions;
         this.repayments = repayments;
         this.refundPairs = refundPairs;
         this.transferPairs = transferPairs;
+        this.clock = clock;
     }
 
     /** Outstanding per currency -- amounts in different currencies are never added together. */
@@ -102,6 +117,7 @@ public class OwedService {
         Map<Long, Transaction> credits = transactions.findByIds(List.copyOf(creditIds)).stream()
                 .collect(Collectors.toMap(Transaction::id, Function.identity()));
         List<Transaction> candidates = repaymentCandidates();
+        LocalDate today = LocalDate.now(clock);
 
         List<OwedSplit> open = new ArrayList<>();
         for (Transaction t : charges) {
@@ -109,10 +125,16 @@ public class OwedService {
             long repaidCents = rows.stream().mapToLong(r -> cents(r.amount())).sum();
             long outstanding = Math.max(0, owedCents(t) - repaidCents);
             if (outstanding == 0) continue;
+            // Quiet since the later of the charge and its latest repayment: a part paid last week
+            // means it's being dealt with.
+            String lastActivity = rows.stream().map(SplitRepayment::repaidOn)
+                    .filter(d -> d.compareTo(t.date()) > 0).max(String::compareTo).orElse(t.date());
+            LocalDate since = parse(lastActivity);
+            int quietDays = since == null ? 0 : (int) Math.max(0, ChronoUnit.DAYS.between(since, today));
             open.add(new OwedSplit(t, owedCents(t) / 100.0, repaidCents / 100.0, outstanding / 100.0,
                     rows.stream().map(r -> new OwedSplit.Repayment(r.id(), r.amount(), r.repaidOn(),
                             r.repaymentId() == null ? null : credits.get(r.repaymentId()))).toList(),
-                    suggest(t, outstanding, candidates)));
+                    suggest(t, outstanding, candidates), quietDays, quietDays >= NUDGE_AFTER_DAYS));
         }
         open.sort(Comparator.comparing((OwedSplit s) -> s.transaction().date()).reversed()
                 .thenComparing(s -> s.transaction().id(), Comparator.reverseOrder()));
@@ -237,7 +259,7 @@ public class OwedService {
         long paid = amount == null ? outstanding : cents(amount);
         if (paid <= 0) throw new IllegalArgumentException("amount must be greater than zero.");
         if (paid > outstanding) throw new IllegalArgumentException("That's more than what's still owed on this charge.");
-        String on = repaidOn == null || repaidOn.isBlank() ? LocalDate.now().toString() : repaidOn.trim();
+        String on = repaidOn == null || repaidOn.isBlank() ? LocalDate.now(clock).toString() : repaidOn.trim();
         if (parse(on) == null) throw new IllegalArgumentException("repaidOn must be a date like 2026-11-25.");
         return repayments.insert(transactionId, paid / 100.0, on, null);
     }

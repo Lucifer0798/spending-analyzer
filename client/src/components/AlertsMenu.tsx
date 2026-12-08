@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface AlertItem {
   key: string;
@@ -23,6 +23,20 @@ const TONE_DOT: Record<AlertItem["tone"], string> = {
 export function AlertsMenu({ items }: { items: AlertItem[] }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // The menu hangs from the button's right edge, but the button sits near the left of the header
+  // on a wide screen (and mid-row on a phone), where a 288px menu ran off the left of the screen
+  // and cut every alert short. Shift it back inside, 8px from either edge, before it's painted.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    menu.style.translate = "";
+    const edge = 8;
+    const r = menu.getBoundingClientRect();
+    const shift = r.left < edge ? edge - r.left : r.right > window.innerWidth - edge ? window.innerWidth - edge - r.right : 0;
+    if (shift !== 0) menu.style.translate = `${Math.round(shift)}px 0`;
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -69,6 +83,7 @@ export function AlertsMenu({ items }: { items: AlertItem[] }) {
 
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           className="absolute right-0 z-20 mt-1 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
         >

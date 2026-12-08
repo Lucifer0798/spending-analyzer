@@ -13,6 +13,7 @@ import {
   fetchAccountFreshness,
   fetchCashFlow,
   fetchChallengeAlerts,
+  fetchOwed,
   fetchDuplicateCharges,
   fetchDateBounds,
   logout,
@@ -26,6 +27,7 @@ import type {
   BudgetSummary,
   CashFlowForecast,
   ChallengeAlert,
+  OwedSplit,
   DateBounds,
   DateRangeValue,
   DuplicateChargeGroup,
@@ -84,6 +86,8 @@ interface Handoff {
   uploadAccountId?: number;
   /** Dashboard: scroll to the Challenges card, finished ones shown (a challenge alert). */
   showChallenges?: boolean;
+  /** Dashboard: scroll to the Owed to you card (an owed alert). */
+  showOwed?: boolean;
 }
 
 // "category" is reached by drilling into a Dashboard bar, so it has no button in TABS.
@@ -230,6 +234,14 @@ function App() {
     fetchChallengeAlerts().then((r) => setChallengeAlerts(r.alerts)).catch(() => setChallengeAlerts([]));
   }, [refreshKey, signedIn, tab]);
 
+  // Drives the "still owed" nudges: a split nobody has paid anything toward for a month. Not
+  // account-filtered -- what someone owes you doesn't depend on which account is on screen.
+  const [owedNudges, setOwedNudges] = useState<OwedSplit[]>([]);
+  useEffect(() => {
+    if (!signedIn) return;
+    fetchOwed(null).then((r) => setOwedNudges(r.splits.filter((s) => s.nudge))).catch(() => setOwedNudges([]));
+  }, [refreshKey, signedIn, tab]);
+
   // Serious first: money already overspent or about to run out; then things to check -- charges
   // that look taken twice, statements to import, challenges slipping -- and good news last.
   const alerts: AlertItem[] = [
@@ -288,6 +300,26 @@ function App() {
         onSelect: () => go("dashboard", { showChallenges: true }),
       };
     }),
+    // One line however many: the Dashboard card lists them. Totals stay per currency.
+    ...(owedNudges.length > 0
+      ? [
+          {
+            key: "owed",
+            tone: "nudge" as const,
+            title:
+              owedNudges.length === 1
+                ? `${currency(owedNudges[0].outstanding, 2, owedNudges[0].transaction.account_currency ?? "USD")} still owed on "${owedNudges[0].transaction.description}"`
+                : `${owedNudges.length} splits still owed`,
+            detail:
+              owedNudges.length === 1
+                ? [`Nothing for ${Math.floor(owedNudges[0].quietDays / 7)} weeks`, owedNudges[0].transaction.split_note]
+                    .filter(Boolean)
+                    .join(" · ")
+                : owedNudges.map((s) => s.transaction.description).join(", "),
+            onSelect: () => go("dashboard", { showOwed: true }),
+          },
+        ]
+      : []),
   ];
 
   const openMerchant = (merchant: string) => go("transactions", { search: merchant });
@@ -487,6 +519,7 @@ function App() {
             onOpenDay={openDay}
             onOpenCategory={openCategory}
             showChallenges={handoff.showChallenges}
+            showOwed={handoff.showOwed}
             onOpenRange={setRange}
           />
         )}
