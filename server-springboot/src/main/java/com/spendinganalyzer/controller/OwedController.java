@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
@@ -61,6 +62,42 @@ public class OwedController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
         }
+    }
+
+    /**
+     * Settles several split charges at once -- someone paying for a few splits together. Body:
+     * {@code {"transactionIds": [3, 9], "repaymentId": 12}} spreads that credit over them, oldest
+     * first; without {@code repaymentId} each is paid back in full on {@code repaidOn} (default today).
+     */
+    @PostMapping("/settle")
+    public ResponseEntity<?> settle(@RequestBody Map<String, Object> body) {
+        List<Long> ids = new java.util.ArrayList<>();
+        if (body.get("transactionIds") instanceof List<?> list) {
+            for (Object o : list) if (o instanceof Number n) ids.add(n.longValue());
+        }
+        Object rawRepayment = body.get("repaymentId");
+        if (rawRepayment != null && !(rawRepayment instanceof Number)) {
+            return ResponseEntity.badRequest().body(new ErrorResponse("repaymentId must be a transaction id."));
+        }
+        try {
+            List<Long> recorded = service.settle(ids, rawRepayment == null ? null : ((Number) rawRepayment).longValue(),
+                    body.get("repaidOn") instanceof String s ? s : null);
+            return ResponseEntity.ok(Map.of("ok", true, "ids", recorded));
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(404).body(new ErrorResponse(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(e.getMessage()));
+        }
+    }
+
+    /** Takes several repayments back together -- the Undo after settling. Body: {@code {"ids": [..]}}. */
+    @PostMapping("/repayments/undo")
+    public Map<String, Object> undoAll(@RequestBody Map<String, Object> body) {
+        List<Long> ids = new java.util.ArrayList<>();
+        if (body.get("ids") instanceof List<?> list) {
+            for (Object o : list) if (o instanceof Number n) ids.add(n.longValue());
+        }
+        return Map.of("ok", true, "undone", service.undoAll(ids));
     }
 
     /** Takes a recorded repayment back -- the Undo beside it. */

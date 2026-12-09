@@ -516,7 +516,15 @@ someone from the note (`namesIn` drops words like "owes"/"half"/"split") or exac
 amount -- both first, then a name, then the amount. Recording refuses: not a split charge, nothing
 outstanding, more than outstanding, a debit, a split credit, an already-linked credit, a confirmed
 refund, another currency. Deleting the charge or the credit drops its rows. Undo is
-`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. Each split carries `quietDays`
+`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. **One payment can settle several splits** (V34 dropped
+the one-row-per-credit unique index): `settle` spreads a credit over the given splits oldest first,
+each taking what's outstanding until it runs out, and refuses a credit bigger than their total, so
+what's allocated from a credit never exceeds it. A credit already linked anywhere still can't be
+linked again. `Owed.people` groups open splits by each name `namesIn` finds in their notes (two or
+more splits per name and currency); a note naming several people puts a split in several groups, and
+"All paid back" for one person settles those splits in full -- the group says "splits naming them",
+not what that person owes. Names need three letters or more (`WORD`), so "Jo" is never grouped or
+matched. Each split carries `quietDays`
 (since the later of the charge and its latest repayment -- one dated before the charge doesn't
 count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
 `Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and

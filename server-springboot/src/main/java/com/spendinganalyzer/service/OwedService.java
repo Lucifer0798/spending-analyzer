@@ -88,7 +88,17 @@ public class OwedService {
     /** Outstanding per currency -- amounts in different currencies are never added together. */
     public record CurrencyTotal(String currency, double outstanding, int splits) {}
 
-    public record Owed(List<OwedSplit> splits, List<CurrencyTotal> totals) {}
+    /**
+     * Someone named in the notes of two or more open splits, for settling them in one go. A note can
+     * name several people ("Alex and Sam"), so a split can be in more than one group, and
+     * {@code outstanding} is what's still owed on those splits -- not a claim about who owes what.
+     *
+     * @param suggestions credits from them (or for exactly the total) that could settle the lot
+     */
+    public record Person(String name, String currency, double outstanding, List<Long> transactionIds,
+                         List<Transaction> suggestions) {}
+
+    public record Owed(List<OwedSplit> splits, List<CurrencyTotal> totals, List<Person> people) {}
 
     private static long cents(double amount) {
         return Math.round(amount * 100);
@@ -146,7 +156,142 @@ public class OwedService {
             totals.put(currency, new CurrencyTotal(currency, Money.round2(prior.outstanding() + s.outstanding()),
                     prior.splits() + 1));
         }
-        return new Owed(open, List.copyOf(totals.values()));
+        return new Owed(open, List.copyOf(totals.values()), people(open, candidates));
+    }
+
+    /** People named in two or more open splits (per currency), most owed first. */
+    private List<Person> people(List<OwedSplit> open, List<Transaction> candidates) {
+        Map<String, List<OwedSplit>> byPerson = new LinkedHashMap<>();
+        for (OwedSplit s : open) {
+            String currency = s.transaction().accountCurrency() != null ? s.transaction().accountCurrency() : "USD";
+            for (String name : namesIn(s.transaction().splitNote())) {
+                byPerson.computeIfAbsent(name + "|" + currency, k -> new ArrayList<>()).add(s);
+            }
+        }
+        List<Person> people = new ArrayList<>();
+        for (var e : byPerson.entrySet()) {
+            List<OwedSplit> splits = e.getValue();
+            if (splits.size() < 2) continue;
+            String name = e.getKey().substring(0, e.getKey().indexOf('|'));
+            String currency = e.getKey().substring(e.getKey().indexOf('|') + 1);
+            long total = splits.stream().mapToLong(s -> cents(s.outstanding())).sum();
+            people.add(new Person(Character.toUpperCase(name.charAt(0)) + name.substring(1), currency, total / 100.0,
+                    splits.stream().map(s -> s.transaction().id()).sorted().toList(),
+                    suggestForPerson(name, currency, splits, total, candidates)));
+        }
+        people.sort(Comparator.comparingDouble(Person::outstanding).reversed().thenComparing(Person::name));
+        return people;
+    }
+
+    /**
+     * Credits that could settle a person's splits together: in their currency, from a few days
+     * before the earliest to {@link #SUGGEST_DAYS_AFTER} after the latest, no more than the total --
+     * and naming them, or for exactly the total.
+     */
+    private List<Transaction> suggestForPerson(String name, String currency, List<OwedSplit> splits, long totalCents,
+                                               List<Transaction> candidates) {
+        LocalDate first = splits.stream().map(s -> parse(s.transaction().date())).filter(d -> d != null)
+                .min(LocalDate::compareTo).orElse(null);
+        LocalDate last = splits.stream().map(s -> parse(s.transaction().date())).filter(d -> d != null)
+                .max(LocalDate::compareTo).orElse(null);
+        if (first == null) return List.of();
+        record Scored(Transaction t, int rank, long days) {}
+        List<Scored> scored = new ArrayList<>();
+        for (Transaction c : candidates) {
+            if (!currency.equals(c.accountCurrency() != null ? c.accountCurrency() : "USD")) continue;
+            LocalDate d = parse(c.date());
+            if (d == null || d.isBefore(first.minusDays(SUGGEST_DAYS_BEFORE)) || d.isAfter(last.plusDays(SUGGEST_DAYS_AFTER))) continue;
+            if (cents(c.amount()) > totalCents) continue;
+            boolean named = mentions(c.description(), Set.of(name));
+            boolean exact = cents(c.amount()) == totalCents;
+            if (!named && !exact) continue;
+            scored.add(new Scored(c, named && exact ? 0 : named ? 1 : 2, Math.abs(ChronoUnit.DAYS.between(last, d))));
+        }
+        return scored.stream()
+                .sorted(Comparator.comparingInt(Scored::rank).thenComparingLong(Scored::days).thenComparingLong(s -> s.t().id()))
+                .limit(MAX_SUGGESTIONS)
+                .map(Scored::t)
+                .toList();
+    }
+
+    /**
+     * Settles several split charges at once. With {@code repaymentId}, that credit is spread over
+     * them, the oldest charge first, each taking what's outstanding on it until the credit runs out
+     * -- so a credit may leave the newest only part paid. It can't be more than they owe together.
+     * Without one, each is marked paid back in full on {@code repaidOn} (default: today).
+     *
+     * @return the ids of the repayments recorded, for undoing them together
+     */
+    @Transactional
+    public List<Long> settle(List<Long> transactionIds, Long repaymentId, String repaidOn) {
+        if (transactionIds == null || transactionIds.isEmpty()) {
+            throw new IllegalArgumentException("transactionIds is required and must not be empty.");
+        }
+        Map<Long, Double> repaidSoFar = repayments.repaidByTransaction(transactionIds);
+        record Open(Transaction t, long outstanding) {}
+        List<Open> open = new ArrayList<>();
+        for (long id : new java.util.LinkedHashSet<>(transactionIds)) {
+            Transaction t = transactions.findById(id).orElseThrow(() -> new NoSuchElementException("Transaction not found."));
+            long owed = owedCents(t);
+            if (owed == 0) throw new IllegalArgumentException("Only a split charge has money owed on it.");
+            long outstanding = owed - (repaidSoFar.containsKey(id) ? cents(repaidSoFar.get(id)) : 0);
+            if (outstanding > 0) open.add(new Open(t, outstanding));
+        }
+        if (open.isEmpty()) throw new IllegalArgumentException("Nothing is outstanding on these charges.");
+        String currency = open.get(0).t().accountCurrency();
+        if (open.stream().anyMatch(o -> !java.util.Objects.equals(o.t().accountCurrency(), currency))) {
+            throw new IllegalArgumentException("These charges are in different currencies.");
+        }
+        open.sort(Comparator.comparing((Open o) -> o.t().date()).thenComparingLong(o -> o.t().id()));
+
+        List<Long> recorded = new ArrayList<>();
+        if (repaymentId == null) {
+            String on = repaidOn == null || repaidOn.isBlank() ? LocalDate.now(clock).toString() : repaidOn.trim();
+            if (parse(on) == null) throw new IllegalArgumentException("repaidOn must be a date like 2026-11-25.");
+            for (Open o : open) recorded.add(repayments.insert(o.t().id(), o.outstanding() / 100.0, on, null));
+            return recorded;
+        }
+
+        Transaction credit = usableCredit(repaymentId, currency);
+        long left = cents(credit.amount());
+        long total = open.stream().mapToLong(Open::outstanding).sum();
+        if (left > total) throw new IllegalArgumentException("That credit is more than what's owed on these charges together.");
+        for (Open o : open) {
+            if (left == 0) break;
+            long take = Math.min(left, o.outstanding());
+            recorded.add(repayments.insert(o.t().id(), take / 100.0, credit.date(), repaymentId));
+            left -= take;
+        }
+        return recorded;
+    }
+
+    /** The credit, if it can be recorded as a repayment in {@code currency} -- otherwise why not. */
+    private Transaction usableCredit(long repaymentId, String currency) {
+        Transaction credit = transactions.findById(repaymentId)
+                .orElseThrow(() -> new NoSuchElementException("That credit no longer exists."));
+        if (!"credit".equals(credit.type())) throw new IllegalArgumentException("A repayment is money coming in.");
+        if (credit.splitShare() != null) throw new IllegalArgumentException("A split transaction can't be a repayment.");
+        if (repayments.linkedRepaymentIds().contains(repaymentId)) {
+            throw new IllegalArgumentException("That credit is already a repayment.");
+        }
+        if (refundPairs.confirmedRefundIds().contains(repaymentId)) {
+            throw new IllegalArgumentException("That credit is a refund of a purchase.");
+        }
+        if (transferPairs.confirmedTransactionIds().contains(repaymentId)) {
+            throw new IllegalArgumentException("That credit is half of a transfer between your accounts.");
+        }
+        if (currency != null && !currency.equals(credit.accountCurrency())) {
+            throw new IllegalArgumentException("That credit is in a different currency.");
+        }
+        return credit;
+    }
+
+    /** Takes several recorded repayments back together -- the Undo after settling. */
+    @Transactional
+    public int undoAll(List<Long> repaymentRecordIds) {
+        int undone = 0;
+        for (long id : repaymentRecordIds) if (repayments.delete(id)) undone++;
+        return undone;
     }
 
     /** Credits that could be a repayment: unsplit, not a transfer, not a refund, not linked already. */
@@ -234,24 +379,9 @@ public class OwedService {
         if (outstanding <= 0) throw new IllegalArgumentException("Nothing is outstanding on this charge.");
 
         if (repaymentId != null) {
-            Transaction credit = transactions.findById(repaymentId)
-                    .orElseThrow(() -> new NoSuchElementException("That credit no longer exists."));
-            if (!"credit".equals(credit.type())) throw new IllegalArgumentException("A repayment is money coming in.");
-            if (credit.splitShare() != null) throw new IllegalArgumentException("A split transaction can't be a repayment.");
-            if (repayments.linkedRepaymentIds().contains(repaymentId)) {
-                throw new IllegalArgumentException("That credit is already a repayment.");
-            }
-            if (refundPairs.confirmedRefundIds().contains(repaymentId)) {
-                throw new IllegalArgumentException("That credit is a refund of a purchase.");
-            }
-            if (transferPairs.confirmedTransactionIds().contains(repaymentId)) {
-                throw new IllegalArgumentException("That credit is half of a transfer between your accounts.");
-            }
+            Transaction credit = usableCredit(repaymentId, charge.accountCurrency());
             if (cents(credit.amount()) > outstanding) {
                 throw new IllegalArgumentException("That credit is more than what's still owed on this charge.");
-            }
-            if (charge.accountCurrency() != null && !charge.accountCurrency().equals(credit.accountCurrency())) {
-                throw new IllegalArgumentException("That credit is in a different currency.");
             }
             return repayments.insert(transactionId, credit.amount(), credit.date(), repaymentId);
         }

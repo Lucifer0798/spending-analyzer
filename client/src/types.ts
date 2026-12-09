@@ -782,10 +782,24 @@ export interface OwedSplit {
   nudge: boolean;
 }
 
+/**
+ * Someone named in two or more open splits, for settling them together. A note can name several
+ * people, so a split can be in more than one group; `outstanding` is what's owed on these splits.
+ */
+export interface OwedPerson {
+  name: string;
+  currency: string;
+  outstanding: number;
+  transactionIds: number[];
+  /** Credits from them, or for exactly the total, that could settle the lot. */
+  suggestions: Transaction[];
+}
+
 export interface OwedResponse {
   splits: OwedSplit[];
   /** Outstanding per currency -- never added across currencies. */
   totals: { currency: string; outstanding: number; splits: number }[];
+  people: OwedPerson[];
 }
 
 /** A credit that looks like a refund of an earlier purchase -- see RefundReview. */
