@@ -38,6 +38,7 @@ export function AnomaliesCard({ accountId, range }: Props) {
               <span className="ml-2 text-xs text-slate-500">
                 {a.category} · {a.date}
               </span>
+              {a.note && <span className="block text-xs italic text-slate-500 dark:text-slate-400">{a.note}</span>}
             </span>
             <span className="whitespace-nowrap">
               <span className="font-semibold text-amber-700 dark:text-amber-400">

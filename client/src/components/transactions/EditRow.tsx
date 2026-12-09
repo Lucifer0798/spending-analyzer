@@ -9,6 +9,7 @@ interface EditDraft {
   description: string;
   amount: string;
   type: "debit" | "credit";
+  note: string;
 }
 
 interface Props {
@@ -35,6 +36,7 @@ export function EditRow({ t, selected, onToggleSelected, showAccountColumn, colo
     description: t.description,
     amount: String(t.amount),
     type: t.type,
+    note: t.note ?? "",
   });
   const [saving, setSaving] = useState(false);
 
@@ -51,6 +53,8 @@ export function EditRow({ t, selected, onToggleSelected, showAccountColumn, colo
     if (draft.description.trim() !== t.description) changes.description = draft.description.trim();
     if (amount !== t.amount) changes.amount = amount;
     if (draft.type !== t.type) changes.type = draft.type;
+    // Blank clears it, the same as clearing it from the row.
+    if (draft.note.trim() !== (t.note ?? "")) changes.note = draft.note.trim();
 
     if (Object.keys(changes).length === 0) {
       onClose();
@@ -88,7 +92,16 @@ export function EditRow({ t, selected, onToggleSelected, showAccountColumn, colo
         <input
           value={draft.description}
           onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+          aria-label="Description"
           className={inputClass}
+        />
+        <input
+          value={draft.note}
+          maxLength={500}
+          onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+          aria-label="Note"
+          placeholder="Note (optional)"
+          className={`${inputClass} mt-1 italic`}
         />
       </td>
       <td className={`${CARD_CELL} col-start-3 row-start-2`}>

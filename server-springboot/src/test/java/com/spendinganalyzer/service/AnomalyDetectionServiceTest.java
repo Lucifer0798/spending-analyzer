@@ -41,6 +41,19 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
+    @DisplayName("an unusual charge carries your note on it -- often the explanation")
+    void carriesTheNote() {
+        List<Transaction> rows = new ArrayList<>(groceries(80, 75, 82, 78));
+        rows.add(new Transaction(0, "2026-06-05", "GROCERY STORE", 400, "debit", "Groceries",
+                "ai", "batch", "2026-01-01", 1L, "Default", "USD", null, null, null, "party for 30 people"));
+
+        assertThat(service.detect(rows)).singleElement()
+                .satisfies(a -> assertThat(a.note()).isEqualTo("party for 30 people"));
+        assertThat(service.detect(groceries(80, 75, 82, 78, 400))).singleElement()
+                .satisfies(a -> assertThat(a.note()).isNull());
+    }
+
+    @Test
     @DisplayName("a consistent category has nothing to flag")
     void noAnomalyWhenConsistent() {
         List<SpendingAnomaly> found = service.detect(groceries(80, 75, 82, 78, 85));

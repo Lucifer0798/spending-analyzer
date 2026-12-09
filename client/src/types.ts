@@ -267,6 +267,8 @@ export interface SpendingAnomaly {
   /** The category's median amount — what the transaction is being compared against. */
   typicalAmount: number;
   multiplier: number;
+  /** Your own note on the transaction, often the explanation; null for none. */
+  note: string | null;
 }
 
 export interface AnomaliesResponse {

@@ -6,6 +6,8 @@ package com.spendinganalyzer.dto;
  * @param typicalAmount the category's median amount — robust to the anomaly itself skewing an
  *                       average the way a single huge outlier would
  * @param multiplier     how many times the typical amount this transaction came to
+ * @param note           your own note on the transaction ("returned it"), null for none -- often
+ *                       the explanation for an unusual charge
  */
 public record SpendingAnomaly(
         long transactionId,
@@ -14,5 +16,6 @@ public record SpendingAnomaly(
         String category,
         double amount,
         double typicalAmount,
-        double multiplier
+        double multiplier,
+        String note
 ) {}
