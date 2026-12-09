@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { fetchOwed, recordRepayment, undoRepayment } from "../api";
-import type { OwedResponse, OwedSplit } from "../types";
+import { fetchOwed, recordRepayment, settleSplits, undoRepayments } from "../api";
+import type { OwedPerson, OwedResponse, OwedSplit } from "../types";
 import { currencyPrecise } from "../format";
 import { dayMonthYear } from "../dates";
 
@@ -26,11 +26,13 @@ export function OwedCard({ accountId, focus = false }: Props) {
   const [data, setData] = useState<OwedResponse | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
-  const [busy, setBusy] = useState<number | null>(null);
+  // A split's id, or "person:<name>" while settling someone's splits together.
+  const [busy, setBusy] = useState<number | string | null>(null);
   const [partFor, setPartFor] = useState<number | null>(null);
   const [partAmount, setPartAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [lastDone, setLastDone] = useState<{ id: number; text: string } | null>(null);
+  // What the last action recorded -- one repayment, or several when settling up with someone.
+  const [lastDone, setLastDone] = useState<{ ids: number[]; text: string } | null>(null);
 
   const load = () => {
     fetchOwed(accountId)
@@ -52,7 +54,7 @@ export function OwedCard({ accountId, focus = false }: Props) {
     setError(null);
     try {
       const r = await recordRepayment(s.transaction.id, body);
-      setLastDone({ id: r.id, text });
+      setLastDone({ ids: [r.id], text });
       setPartFor(null);
       setPartAmount("");
       load();
@@ -63,10 +65,24 @@ export function OwedCard({ accountId, focus = false }: Props) {
     }
   };
 
+  const settle = async (p: OwedPerson, repaymentId: number | undefined, text: string) => {
+    setBusy(`person:${p.name}`);
+    setError(null);
+    try {
+      const r = await settleSplits(p.transactionIds, repaymentId);
+      setLastDone({ ids: r.ids, text });
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't settle that.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const undo = async () => {
     if (!lastDone) return;
     try {
-      await undoRepayment(lastDone.id);
+      await undoRepayments(lastDone.ids);
       setLastDone(null);
       load();
     } catch (e) {
@@ -95,6 +111,62 @@ export function OwedCard({ accountId, focus = false }: Props) {
               ))}
         </p>
       </div>
+
+      {data.people.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {data.people.map((p) => {
+            const key = `person:${p.name}`;
+            const n = p.transactionIds.length;
+            return (
+              <div
+                key={`${p.name}|${p.currency}`}
+                className="rounded-md border border-violet-200 bg-white/70 px-3 py-2 dark:border-violet-900/50 dark:bg-slate-900/40"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-slate-800 dark:text-slate-200">
+                    <span className="font-medium">{p.name}</span> ·{" "}
+                    <strong className="tabular-nums">{currencyPrecise(p.outstanding, p.currency)}</strong> on {n} splits
+                    naming them
+                  </p>
+                  <button
+                    disabled={busy !== null}
+                    onClick={() =>
+                      settle(p, undefined, `All ${n} splits naming ${p.name} marked paid back — ${currencyPrecise(p.outstanding, p.currency)}.`)
+                    }
+                    title={`Marks every split naming ${p.name} as fully paid back today`}
+                    className={buttonClass}
+                  >
+                    {busy === key ? "Saving…" : "All paid back"}
+                  </button>
+                </div>
+                {p.suggestions.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                    <span>Paid as one?</span>
+                    {p.suggestions.map((c) => (
+                      <button
+                        key={c.id}
+                        disabled={busy !== null}
+                        onClick={() =>
+                          settle(
+                            p,
+                            c.id,
+                            `${currencyPrecise(c.amount, p.currency)} from "${c.description}" spread over ${p.name}'s splits, oldest first — not counted as income.`
+                          )
+                        }
+                        title="Spread this credit over their splits, oldest first"
+                        aria-label={`Spread ${c.description}, ${currencyPrecise(c.amount, p.currency)} on ${dayMonthYear(c.date)}, over the ${n} splits naming ${p.name}`}
+                        className="rounded-full border border-violet-300 bg-white px-2.5 py-0.5 text-violet-800 hover:bg-violet-100 disabled:opacity-40 dark:border-violet-800 dark:bg-slate-900 dark:text-violet-300 dark:hover:bg-violet-950"
+                      >
+                        {c.description} · {currencyPrecise(c.amount, p.currency)} · {dayMonthYear(c.date)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
       {lastDone && (

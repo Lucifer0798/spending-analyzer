@@ -945,6 +945,25 @@ export function undoRepayment(id: number) {
   return request<{ ok: true }>(`/owed/repayments/${id}`, { method: "DELETE" });
 }
 
+/**
+ * Settles several split charges at once: `repaymentId` spreads that credit over them, oldest first;
+ * without it each is paid back in full today. Returns the repayments recorded, for undoing them.
+ */
+export function settleSplits(transactionIds: number[], repaymentId?: number) {
+  return request<{ ok: true; ids: number[] }>("/owed/settle", {
+    method: "POST",
+    body: JSON.stringify({ transactionIds, repaymentId }),
+  });
+}
+
+/** Takes several recorded repayments back together. */
+export function undoRepayments(ids: number[]) {
+  return request<{ ok: true; undone: number }>("/owed/repayments/undo", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
 /** Income sources against spending categories for the range -- see MoneyFlow. */
 export function fetchMoneyFlow(accountId: number | null, range: DateRangeValue = ALL_TIME) {
   return request<MoneyFlow>(`/money-flow${qs({ accountId, from: range.from, to: range.to })}`);
