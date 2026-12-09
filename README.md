@@ -183,7 +183,7 @@ server-springboot/          Spring Boot backend
     model/ dto/             Data shapes
   src/main/resources/
     db/migration/           Versioned schema migrations (V1–V30)
-  src/test/                 741 tests
+  src/test/                 742 tests
   pom.xml                   The `frontend` profile builds the client into the jar
 
 Dockerfile                  Multi-stage build producing the single deployable image
@@ -972,7 +972,7 @@ cd client && npm run lint && npm run build
 docker build -t spending-analyzer .
 ```
 
-**Tests (741).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
+**Tests (742).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
 file-parsing edge cases, merchant name cleanup, and recurring detection — including the negative
 cases that keep groceries and coffee *out* of the recurring list. A smoke test boots the whole
 application with no configuration at all, which is how CI runs it, and catches broken wiring or a failed
@@ -1061,7 +1061,8 @@ Nothing open right now — see Done below.
   purchase; pairing takes it off the purchase in every total and out of income (Manage → Refunds to undo).
   The import summary offers "Review refunds" too, and a paired refund leaves the uncategorized review
 - ~~Notes on transactions~~ — a note of your own on any transaction ("returned the shoes"), shown
-  under its description and found by the search box; in History with Undo, backups and CSV export
+  under its description and found by the search box; in History with Undo, backups and CSV export.
+  Also shown on a category's latest transactions and on unusual charges, and editable in the Edit row
 - ~~Rename in more places~~ — the ✎ is also on a category's top merchants, the uncategorized review
   and the double-charge review
 - ~~Search by amount~~ — the Transactions search box finds charges by amount too: `42.50`,

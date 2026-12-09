@@ -215,6 +215,11 @@ export function CategoryDetailPage({ category, accountId, range, onBack, onOpenM
                 <li key={t.id} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
                   <span className="min-w-0">
                     <span className="block truncate text-slate-800 dark:text-slate-200">{t.description}</span>
+                    {t.note && (
+                      <span className="block truncate text-xs italic text-slate-500 dark:text-slate-400" title={t.note}>
+                        {t.note}
+                      </span>
+                    )}
                     <span className="text-xs text-slate-500">{dayMonthYear(t.date)}</span>
                   </span>
                   <span className="shrink-0 font-medium text-slate-900 dark:text-slate-100">

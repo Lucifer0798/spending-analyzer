@@ -49,7 +49,8 @@ public class AnomalyDetectionService {
                             t.category(),
                             Money.round2(t.amount()),
                             Money.round2(typical),
-                            Money.round2(t.amount() / typical)
+                            Money.round2(t.amount() / typical),
+                            t.note()
                     ));
                 }
             }
