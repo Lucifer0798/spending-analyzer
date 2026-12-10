@@ -211,6 +211,20 @@ public class TransactionRepository {
         return jdbc.query(sql.toString(), params, ROW_MAPPER);
     }
 
+    /**
+     * A category's newest spending, as its total counts it: debits only, and not a purchase refunded
+     * in full (V32) -- so the drill-down's list never shows what its total leaves out.
+     */
+    public List<Transaction> findSpendingInCategory(String category, Long accountId, DateRange range, int limit) {
+        StringBuilder sql = new StringBuilder(SELECT_WITH_ACCOUNT).append(" WHERE t.type = 'debit'");
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        appendFilters(sql, params, category, null, accountId, range);
+        sql.append(" AND ").append(RefundPairRepository.NOT_FULLY_REFUNDED);
+        sql.append(" ORDER BY t.date DESC, t.id DESC LIMIT :limit");
+        params.addValue("limit", limit);
+        return jdbc.query(sql.toString(), params, ROW_MAPPER);
+    }
+
     public int count(String category, String month, Long accountId, DateRange range) {
         return count(category, month, accountId, range, null, null);
     }

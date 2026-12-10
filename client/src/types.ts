@@ -414,7 +414,8 @@ export interface CategoryDrilldown {
   change: CategoryComparison | null;
   topMerchants: MerchantTotal[];
   merchantCount: number;
-  recent: Transaction[];
+  /** The newest spending, as the total counts it -- `spent` is the share less any refund. */
+  recent: (Transaction & { spent: number })[];
 }
 
 /** Spend per day for the Dashboard calendar; only days with spend are listed. */

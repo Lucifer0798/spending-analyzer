@@ -40,6 +40,18 @@ class CategoryDetailServiceTest {
     @Autowired
     private AccountRepository accounts;
 
+    @Autowired
+    private RefundMatchingService refunds;
+
+    @Autowired
+    private org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate jdbc;
+
+    private long idOf(String description, String date) {
+        return jdbc.queryForObject("SELECT id FROM transactions WHERE description = :d AND date = :date",
+                new org.springframework.jdbc.core.namedparam.MapSqlParameterSource().addValue("d", description).addValue("date", date),
+                Long.class);
+    }
+
     private static ParsedTransaction spend(String date, String description, double amount, String category) {
         return new ParsedTransaction(date, description, amount, "debit", category);
     }
@@ -92,7 +104,7 @@ class CategoryDetailServiceTest {
         assertThat(d.total()).isEqualTo(100.0);
         assertThat(d.change()).isNotNull();
         assertThat(d.change().previousTotal()).isEqualTo(100.0);   // July 2 - 31, the 31 days before
-        assertThat(d.recent()).extracting(Transaction::description).containsExactly("CORNER CAFE #1");
+        assertThat(d.recent()).extracting(r -> r.transaction().description()).containsExactly("CORNER CAFE #1");
 
         assertThat(service.detail("Dining & Coffee", 1L, DateRange.ALL).change()).isNull();   // no defined period
     }
@@ -105,5 +117,25 @@ class CategoryDetailServiceTest {
         accounts.create("Euro account", "checking", "EUR");
         CategoryDetail mixed = (CategoryDetail) controller.categoryDetail("Dining & Coffee", null, null, null).getBody();
         assertThat(mixed.applicable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("the latest transactions match the total: no credits, no purchase refunded in full, a partial refund taken off")
+    void latestMatchTheTotal() {
+        transactions.insertBatch(List.of(
+                spend("2026-08-20", "STEAKHOUSE", 120, "Dining & Coffee"),
+                new ParsedTransaction("2026-08-25", "STEAKHOUSE REFUND", 120, "credit", "Dining & Coffee"),
+                spend("2026-08-21", "SUSHI BAR", 80, "Dining & Coffee"),
+                new ParsedTransaction("2026-08-26", "SUSHI BAR REFUND", 30, "credit", "Income")
+        ), "detail-refunds", 1L);
+        refunds.confirm(List.of(
+                new RefundMatchingService.PairRef(idOf("STEAKHOUSE", "2026-08-20"), idOf("STEAKHOUSE REFUND", "2026-08-25")),
+                new RefundMatchingService.PairRef(idOf("SUSHI BAR", "2026-08-21"), idOf("SUSHI BAR REFUND", "2026-08-26"))));
+
+        CategoryDetail d = service.detail("Dining & Coffee", 1L, new DateRange("2026-08-01", "2026-08-31"));
+
+        assertThat(d.recent()).extracting(r -> r.transaction().description(), CategoryDetail.RecentSpend::spent)
+                .containsExactly(tuple("SUSHI BAR", 50.0), tuple("CORNER CAFE #1", 100.0));
+        assertThat(d.recent().stream().mapToDouble(CategoryDetail.RecentSpend::spent).sum()).isEqualTo(d.total());
     }
 }

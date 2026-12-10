@@ -7,6 +7,8 @@ import com.spendinganalyzer.dto.DateRange;
 import com.spendinganalyzer.dto.MerchantTotal;
 import com.spendinganalyzer.dto.MonthlyTotal;
 import com.spendinganalyzer.dto.PeriodComparison;
+import com.spendinganalyzer.model.Transaction;
+import com.spendinganalyzer.repository.RefundPairRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
 import org.springframework.stereotype.Service;
 
@@ -26,10 +28,12 @@ public class CategoryDetailService {
 
     private final StatsService stats;
     private final TransactionRepository transactions;
+    private final RefundPairRepository refundPairs;
 
-    public CategoryDetailService(StatsService stats, TransactionRepository transactions) {
+    public CategoryDetailService(StatsService stats, TransactionRepository transactions, RefundPairRepository refundPairs) {
         this.stats = stats;
         this.transactions = transactions;
+        this.refundPairs = refundPairs;
     }
 
     public CategoryDetail detail(String category, Long accountId, DateRange range) {
@@ -69,7 +73,18 @@ public class CategoryDetailService {
                 months, change,
                 List.copyOf(merchants.subList(0, Math.min(TOP_MERCHANTS, merchants.size()))),
                 merchants.size(),
-                transactions.find(category, null, accountId, range, RECENT, 0));
+                recent(category, accountId, range));
+    }
+
+    /** The newest spending in the category, each with what it came to after any refund. */
+    private List<CategoryDetail.RecentSpend> recent(String category, Long accountId, DateRange range) {
+        List<Transaction> rows = transactions.findSpendingInCategory(category, accountId, range, RECENT);
+        Map<Long, Double> refunded = refundPairs.refundedByPurchase(rows.stream().map(Transaction::id).toList());
+        return rows.stream().map(t -> {
+            long share = Math.round((t.splitShare() != null ? t.splitShare() : t.amount()) * 100);
+            long back = Math.round(refunded.getOrDefault(t.id(), 0.0) * 100);
+            return new CategoryDetail.RecentSpend(t, Math.max(0, share - back) / 100.0);
+        }).toList();
     }
 
 }

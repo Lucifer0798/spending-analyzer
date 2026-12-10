@@ -223,7 +223,7 @@ export function CategoryDetailPage({ category, accountId, range, onBack, onOpenM
                     <span className="text-xs text-slate-500">{dayMonthYear(t.date)}</span>
                   </span>
                   <span className="shrink-0 font-medium text-slate-900 dark:text-slate-100">
-                    {currencyPrecise(t.split_share ?? t.amount, cur)}
+                    {currencyPrecise(t.spent, cur)}
                   </span>
                 </li>
               ))}

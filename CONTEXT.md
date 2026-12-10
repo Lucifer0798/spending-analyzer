@@ -548,7 +548,9 @@ counts or averages), and `INCOME_FILTER` drops a confirmed refund. The same frag
 (`RefundPairRepository.REFUNDED_AMOUNT` / `NOT_FULLY_REFUNDED` / `NOT_A_REFUND`) keep a fully
 refunded purchase out of `findSpendingTransactions` (recurring detection, unusual charges, challenge
 templates -- a partly refunded one comes back at full amount there, being rows not totals) and the
-double-charge check, and a refund out of `findIncomeTransactions`. Deleting either side drops the
+double-charge check, and a refund out of `findIncomeTransactions`. A category's drill-down lists its
+latest spending the same way (`findSpendingInCategory`: debits, not refunded in full), each with
+`spent` = share less refund, so the list adds up to the total. Deleting either side drops the
 pair (like transfers), so undoing that delete doesn't bring the pairing back. The list rows carry
 `refunded` / `refund_for`; the CSV adds `refunded` last; backups carry `refundPairs` (optional, no
 version bump). Suggestions take a `batchId` like transfers (a pair with either side from that upload),

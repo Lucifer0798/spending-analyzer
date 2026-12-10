@@ -1,5 +1,6 @@
 package com.spendinganalyzer.dto;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.spendinganalyzer.model.Transaction;
 
 import java.util.List;
@@ -14,7 +15,8 @@ import java.util.List;
  * @param months          every month with any spend in range, zero where this category had none
  * @param change          against the period before, when the range has both ends (null otherwise
  *                        -- the same rule as the dashboard's comparison card)
- * @param recent          the newest transactions, up to ten
+ * @param recent          the newest spending, up to ten, as the total counts it -- no credits, no
+ *                        purchase refunded in full, and each with what it came to
  */
 public record CategoryDetail(
         boolean applicable,
@@ -28,8 +30,14 @@ public record CategoryDetail(
         CategoryComparison change,
         List<MerchantTotal> topMerchants,
         int merchantCount,
-        List<Transaction> recent
+        List<RecentSpend> recent
 ) {
+    /**
+     * A transaction in the list, with its fields as they are plus {@code spent}: your share (or the
+     * whole amount), less any refund paired with it -- what the category's total counts for it.
+     */
+    public record RecentSpend(@JsonUnwrapped Transaction transaction, double spent) {}
+
     public static CategoryDetail notApplicable(String category) {
         return new CategoryDetail(false, category, null, 0, 0, 0, 0, List.of(), null, List.of(), 0, List.of());
     }
