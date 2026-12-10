@@ -524,7 +524,13 @@ linked again. `Owed.people` groups open splits by each name `namesIn` finds in t
 more splits per name and currency); a note naming several people puts a split in several groups, and
 "All paid back" for one person settles those splits in full -- the group says "splits naming them",
 not what that person owes. Names need three letters or more (`WORD`), so "Jo" is never grouped or
-matched. Each split carries `quietDays`
+matched. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
+filtered either, and a filtered card could open onto nothing -- and both still render in the
+Dashboard's "no spending for this account and date range" empty state (review round six). Known
+gaps: a credit spread over several splits leaves income as a whole while any of those charges is
+still split, so clearing one of them doesn't bring its part back; and undoing a deleted split charge
+from History restores the charge without its repayments, which the delete removed (as with refund
+and transfer pairs). Each split carries `quietDays`
 (since the later of the charge and its latest repayment -- one dated before the charge doesn't
 count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
 `Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and

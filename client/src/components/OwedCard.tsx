@@ -5,7 +5,6 @@ import { currencyPrecise } from "../format";
 import { dayMonthYear } from "../dates";
 
 interface Props {
-  accountId: number | null;
   /** Scroll here once it's loaded -- an owed alert opened the Dashboard. */
   focus?: boolean;
 }
@@ -21,8 +20,12 @@ const buttonClass =
  * repaid today; "Part" records some of it; a suggested credit (a Zelle from someone the split note
  * names, or one for exactly what's outstanding) records that credit -- which then stops counting as
  * income. Each offers Undo. Renders nothing when nobody owes you anything.
+ *
+ * Every account, whatever the filter -- like the Challenges card. What someone owes you doesn't
+ * depend on which account is on screen, and the header's owed alert (which isn't filtered either)
+ * opens this card: filtered, it could open onto nothing.
  */
-export function OwedCard({ accountId, focus = false }: Props) {
+export function OwedCard({ focus = false }: Props) {
   const [data, setData] = useState<OwedResponse | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const [showAll, setShowAll] = useState(false);
@@ -35,12 +38,12 @@ export function OwedCard({ accountId, focus = false }: Props) {
   const [lastDone, setLastDone] = useState<{ ids: number[]; text: string } | null>(null);
 
   const load = () => {
-    fetchOwed(accountId)
+    fetchOwed(null)
       .then(setData)
       .catch(() => setData(null));
   };
 
-  useEffect(load, [accountId]);
+  useEffect(load, []);
   // The card renders nothing until the list is in, so wait for it before scrolling.
   const loaded = data !== null;
   useEffect(() => {
