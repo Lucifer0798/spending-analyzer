@@ -285,12 +285,19 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
     : summary.monthlyTotals.length > 0;
 
   if (!hasData) {
+    const filtered = accountId !== null || range.from !== null || range.to !== null;
     return (
       <div className="mx-auto max-w-5xl px-4 py-8">
         <h1 className="mb-6 text-xl font-semibold text-slate-900 dark:text-slate-100">Dashboard</h1>
         <p className="rounded-lg bg-slate-50 p-6 text-center text-sm text-slate-500 dark:bg-slate-900">
-          No categorized spending yet. Upload a statement to get started.
+          {filtered
+            ? "No categorized spending for this account and date range."
+            : "No categorized spending yet. Upload a statement to get started."}
         </p>
+        {/* These two ignore the filters, and the header's alerts open them -- so they still show
+            here, or an owed or challenge alert would open onto nothing. */}
+        <OwedCard focus={showOwed} />
+        <ChallengesCard accountId={accountId} focus={showChallenges} />
       </div>
     );
   }
@@ -378,9 +385,9 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
           anyone with nothing unusual to see. */}
       <AnomaliesCard accountId={accountId} range={range} />
 
-      {/* Split charges with money still to come back, whatever the date range -- a debt doesn't
-          stop being owed because it's outside the period on screen. Renders nothing when none. */}
-      <OwedCard accountId={accountId} focus={showOwed} />
+      {/* Split charges with money still to come back, whatever the date range or account -- a debt
+          doesn't stop being owed because it's outside what's on screen. Renders nothing when none. */}
+      <OwedCard focus={showOwed} />
 
       {/* Renders nothing for "all time" or a half-open filter -- there's no defined-length
           period to compare against. */}
