@@ -12,6 +12,17 @@ COPY client client
 COPY server-springboot server-springboot
 
 WORKDIR /src/server-springboot
+# Fetch Maven itself first, retrying: the wrapper downloads it with one plain request, and Maven
+# Central sometimes answers a busy CI runner with HTTP 429 -- which failed a whole PR's image build
+# once. (Maven's own dependency downloads already retry 429s.) It lands in the cached ~/.m2, so the
+# build below reuses it; a failing build is never retried.
+RUN --mount=type=cache,target=/root/.m2 \
+    for attempt in 1 2 3 4 5; do \
+      ./mvnw -B -q -v > /dev/null && break; \
+      if [ "$attempt" = 5 ]; then echo "Couldn't download Maven after 5 attempts." >&2; exit 1; fi; \
+      echo "Maven download failed (attempt $attempt of 5); retrying in $((attempt * 15))s." >&2; \
+      sleep $((attempt * 15)); \
+    done
 # Tests run in CI against the full matrix; re-running them here would only slow image builds.
 RUN --mount=type=cache,target=/root/.m2 \
     ./mvnw -B -ntp -Pfrontend -DskipTests clean package
