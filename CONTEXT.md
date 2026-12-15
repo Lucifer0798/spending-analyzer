@@ -493,6 +493,15 @@ allowed, missing parameter) now gets its own status instead of a 500 -- before, 
 missing static file came back as "Unexpected error" with a 500. Found because browsers probe for
 icon files.
 
+**Undoing a delete restores its links.** A delete's History entry also snapshots the refund pairs,
+transfer pairs and split repayments the deleted rows were in (`Payload.links`, read in
+`recordDelete` before the controller drops them). Undo puts each back, id and all (`INSERT OR
+IGNORE`), once both its transactions exist again -- unless one has been claimed by something else
+since (a credit now a refund, a transfer half or another split's repayment, or a purchase now
+refunded), which keeps the newer claim. A link whose other side is still deleted is skipped; that
+other side's own delete entry won't hold it either, since it was already gone. Entries from before
+this have no `links` and undo just the rows. `UndoDeleteKeepsLinksTest` covers it.
+
 **One transaction, one claim (review round five).** Transfers, refunds and split repayments each
 take a credit out of income (and transfers and refunds a debit out of spending), so a transaction
 claimed by two would hide the same money twice. Each refuses what another has claimed, in its
@@ -527,10 +536,8 @@ not what that person owes. Names need three letters or more (`WORD`), so "Jo" is
 matched. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
 filtered either, and a filtered card could open onto nothing -- and both still render in the
 Dashboard's "no spending for this account and date range" empty state (review round six). Known
-gaps: a credit spread over several splits leaves income as a whole while any of those charges is
-still split, so clearing one of them doesn't bring its part back; and undoing a deleted split charge
-from History restores the charge without its repayments, which the delete removed (as with refund
-and transfer pairs). Each split carries `quietDays`
+gap: a credit spread over several splits leaves income as a whole while any of those charges is
+still split, so clearing one of them doesn't bring its part back. Each split carries `quietDays`
 (since the later of the charge and its latest repayment -- one dated before the charge doesn't
 count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
 `Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and
@@ -557,7 +564,8 @@ templates -- a partly refunded one comes back at full amount there, being rows n
 double-charge check, and a refund out of `findIncomeTransactions`. A category's drill-down lists its
 latest spending the same way (`findSpendingInCategory`: debits, not refunded in full), each with
 `spent` = share less refund, so the list adds up to the total. Deleting either side drops the
-pair (like transfers), so undoing that delete doesn't bring the pairing back. The list rows carry
+pair (like transfers); History's delete entry keeps it (`ChangeLogService.Links`), so undoing the
+delete puts it back -- see "Undoing a delete restores its links". The list rows carry
 `refunded` / `refund_for`; the CSV adds `refunded` last; backups carry `refundPairs` (optional, no
 version bump). Suggestions take a `batchId` like transfers (a pair with either side from that upload),
 for the import summary's "Review refunds" hand-off (`reviewRefunds` -> `initialRefundsOpen`). A paired

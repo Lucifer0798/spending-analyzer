@@ -96,6 +96,28 @@ public class TransferPairRepository {
         return jdbc.update("DELETE FROM transfer_pairs WHERE id = :id", new MapSqlParameterSource("id", id)) > 0;
     }
 
+    /** Every pair either of these transactions is in -- read before deleting them, for History. */
+    public List<TransferPair> findForTransactions(java.util.Collection<Long> transactionIds) {
+        if (transactionIds.isEmpty()) return List.of();
+        return jdbc.query("SELECT * FROM transfer_pairs WHERE debit_id IN (:ids) OR credit_id IN (:ids) ORDER BY id",
+                new MapSqlParameterSource("ids", transactionIds), ROW_MAPPER);
+    }
+
+    /** Puts a pair back as it was, id included -- unless something now conflicts with it. True when it went in. */
+    public boolean restore(TransferPair p) {
+        return jdbc.update("""
+                INSERT OR IGNORE INTO transfer_pairs (id, debit_id, credit_id, status, debit_prev_category, debit_prev_source,
+                                                      credit_prev_category, credit_prev_source, created_at)
+                VALUES (:id, :debitId, :creditId, :status, :debitPrevCategory, :debitPrevSource,
+                        :creditPrevCategory, :creditPrevSource, :createdAt)
+                """, new MapSqlParameterSource()
+                .addValue("id", p.id()).addValue("debitId", p.debitId()).addValue("creditId", p.creditId())
+                .addValue("status", p.status())
+                .addValue("debitPrevCategory", p.debitPrevCategory()).addValue("debitPrevSource", p.debitPrevSource())
+                .addValue("creditPrevCategory", p.creditPrevCategory()).addValue("creditPrevSource", p.creditPrevSource())
+                .addValue("createdAt", p.createdAt())) > 0;
+    }
+
     /** Drops every pair either transaction belongs to -- called when transactions are deleted. */
     public void deleteForTransactions(List<Long> transactionIds) {
         if (transactionIds.isEmpty()) return;

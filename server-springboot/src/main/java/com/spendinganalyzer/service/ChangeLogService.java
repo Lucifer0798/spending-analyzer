@@ -5,6 +5,9 @@ import com.spendinganalyzer.model.Transaction;
 import com.spendinganalyzer.repository.MerchantCategoryRepository;
 import com.spendinganalyzer.repository.TransactionReceiptRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
+import com.spendinganalyzer.model.RefundPair;
+import com.spendinganalyzer.model.SplitRepayment;
+import com.spendinganalyzer.model.TransferPair;
 import com.spendinganalyzer.repository.RefundPairRepository;
 import com.spendinganalyzer.repository.SplitRepaymentRepository;
 import com.spendinganalyzer.repository.TransferPairRepository;
@@ -70,11 +73,27 @@ public class ChangeLogService {
      */
     public record TableChange(String table, String key, Map<String, Object> before, Map<String, Object> after) {}
 
-    /** {@code tables} is null in entries written before settings were recorded. */
+    /**
+     * What a delete took with it besides the rows: the refund pairs, transfer pairs and split
+     * repayments they were part of, so undoing it can put those back too.
+     */
+    public record Links(List<RefundPair> refundPairs, List<TransferPair> transferPairs, List<SplitRepayment> splitRepayments) {
+        static final Links NONE = new Links(List.of(), List.of(), List.of());
+    }
+
+    /**
+     * {@code tables} is null in entries written before settings were recorded, and {@code links} in
+     * entries written before deletes kept them -- those undo without bringing links back.
+     */
     record Payload(List<RowChange> rows, List<MemoryChange> memory, String importBatchId, int receiptsLost,
-                   List<TableChange> tables) {
+                   List<TableChange> tables, Links links) {
         Payload(List<RowChange> rows, List<MemoryChange> memory, String importBatchId, int receiptsLost) {
-            this(rows, memory, importBatchId, receiptsLost, List.of());
+            this(rows, memory, importBatchId, receiptsLost, List.of(), null);
+        }
+
+        Payload(List<RowChange> rows, List<MemoryChange> memory, String importBatchId, int receiptsLost,
+                List<TableChange> tables) {
+            this(rows, memory, importBatchId, receiptsLost, tables, null);
         }
     }
 
@@ -217,11 +236,62 @@ public class ChangeLogService {
         return save(action, summary, rows.size(), new Payload(rows, realMemory, null, 0));
     }
 
-    /** As {@link #recordEdit}, for deleted rows. */
+    /**
+     * As {@link #recordEdit}, for deleted rows -- with the refund pairs, transfer pairs and split
+     * repayments they were in, which the caller deletes after this. Call it before those go.
+     */
     public Long recordDelete(String summary, List<Transaction> deleted, int receiptsLost) {
         if (deleted.isEmpty()) return null;
+        List<Long> ids = deleted.stream().map(Transaction::id).toList();
+        Links links = new Links(refundPairs.findForTransactions(ids), transferPairs.findForTransactions(ids),
+                splitRepayments.findTouching(ids));
         return save("delete", summary, deleted.size(),
-                new Payload(deleted.stream().map(t -> new RowChange(t, null)).toList(), List.of(), null, receiptsLost));
+                new Payload(deleted.stream().map(t -> new RowChange(t, null)).toList(), List.of(), null, receiptsLost,
+                        List.of(), links));
+    }
+
+    /**
+     * After an undone delete put its rows back: each link they were in, if both its transactions
+     * exist again and neither has been claimed by something else since -- a credit that's become a
+     * refund, a transfer half or another split's repayment stays as it now is (one claim per
+     * transaction). Returns how many went back.
+     */
+    private int restoreLinks(Links links) {
+        Set<Long> refunds = refundPairs.confirmedRefundIds();
+        Set<Long> refundedPurchases = refundPairs.refundedCentsByPurchase().keySet();
+        Set<Long> transferHalves = transferPairs.confirmedTransactionIds();
+        Set<Long> repayments = splitRepayments.linkedRepaymentIds();
+        int back = 0;
+        for (RefundPair p : links.refundPairs()) {
+            if (!exists(p.purchaseId()) || !exists(p.refundId())) continue;
+            if (RefundPair.CONFIRMED.equals(p.status())
+                    && (transferHalves.contains(p.purchaseId()) || transferHalves.contains(p.refundId())
+                        || repayments.contains(p.refundId()))) continue;
+            if (refundPairs.restore(p)) back++;
+        }
+        for (TransferPair p : links.transferPairs()) {
+            if (!exists(p.debitId()) || !exists(p.creditId())) continue;
+            if (TransferPair.CONFIRMED.equals(p.status())
+                    && (refunds.contains(p.creditId()) || refundedPurchases.contains(p.debitId())
+                        || repayments.contains(p.creditId()))) continue;
+            if (transferPairs.restore(p)) back++;
+        }
+        for (SplitRepayment r : links.splitRepayments()) {
+            if (!exists(r.transactionId())) continue;
+            if (r.repaymentId() != null) {
+                if (!exists(r.repaymentId())) continue;
+                boolean linkedElsewhere = splitRepayments.findTouching(List.of(r.repaymentId())).stream()
+                        .anyMatch(other -> java.util.Objects.equals(other.repaymentId(), r.repaymentId())
+                                && !links.splitRepayments().contains(other));
+                if (linkedElsewhere || refunds.contains(r.repaymentId()) || transferHalves.contains(r.repaymentId())) continue;
+            }
+            if (splitRepayments.restore(r)) back++;
+        }
+        return back;
+    }
+
+    private boolean exists(long transactionId) {
+        return transactions.findById(transactionId).isPresent();
     }
 
     /** Reads the rows of {@code table} matching {@code where} -- whole rows -- before an action changes them. */
@@ -315,6 +385,9 @@ public class ChangeLogService {
             if (m.beforeCategory() == null) memory.deleteCatchAll(m.merchantKey());
             else memory.setCatchAll(m.merchantKey(), m.beforeCategory(), m.beforeSource());
         }
+
+        // Links last: they need both of their transactions back first.
+        if (payload.links() != null) restoreLinks(payload.links());
 
         int settingsRestored = 0;
         List<TableChange> tables = payload.tables() == null ? List.of() : payload.tables();
