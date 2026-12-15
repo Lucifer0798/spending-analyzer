@@ -132,6 +132,23 @@ public class RefundPairRepository {
         return jdbc.update("DELETE FROM refund_pairs WHERE id = :id", new MapSqlParameterSource("id", id)) > 0;
     }
 
+    /** Every pair either of these transactions is in -- read before deleting them, for History. */
+    public List<RefundPair> findForTransactions(Collection<Long> transactionIds) {
+        if (transactionIds.isEmpty()) return List.of();
+        return jdbc.query("SELECT * FROM refund_pairs WHERE purchase_id IN (:ids) OR refund_id IN (:ids) ORDER BY id",
+                new MapSqlParameterSource("ids", transactionIds), ROW_MAPPER);
+    }
+
+    /** Puts a pair back as it was, id included -- unless something now conflicts with it. True when it went in. */
+    public boolean restore(RefundPair p) {
+        return jdbc.update("""
+                INSERT OR IGNORE INTO refund_pairs (id, purchase_id, refund_id, status, created_at)
+                VALUES (:id, :purchaseId, :refundId, :status, :createdAt)
+                """, new MapSqlParameterSource()
+                .addValue("id", p.id()).addValue("purchaseId", p.purchaseId()).addValue("refundId", p.refundId())
+                .addValue("status", p.status()).addValue("createdAt", p.createdAt())) > 0;
+    }
+
     /** Drops every pair either transaction belongs to -- called when transactions are deleted. */
     public void deleteForTransactions(List<Long> transactionIds) {
         if (transactionIds.isEmpty()) return;

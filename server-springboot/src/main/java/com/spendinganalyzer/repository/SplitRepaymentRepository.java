@@ -106,6 +106,24 @@ public class SplitRepaymentRepository {
         return jdbc.update("DELETE FROM split_repayments WHERE id = :id", new MapSqlParameterSource("id", id)) > 0;
     }
 
+    /** Every row on these charges or from these credits -- read before deleting them, for History. */
+    public List<SplitRepayment> findTouching(Collection<Long> transactionIds) {
+        if (transactionIds.isEmpty()) return List.of();
+        return jdbc.query("SELECT * FROM split_repayments WHERE transaction_id IN (:ids) OR repayment_id IN (:ids) ORDER BY id",
+                new MapSqlParameterSource("ids", transactionIds), ROW_MAPPER);
+    }
+
+    /** Puts a row back as it was, id included -- unless that id is taken. True when it went in. */
+    public boolean restore(SplitRepayment r) {
+        return jdbc.update("""
+                INSERT OR IGNORE INTO split_repayments (id, transaction_id, amount, repaid_on, repayment_id, created_at)
+                VALUES (:id, :transactionId, :amount, :repaidOn, :repaymentId, :createdAt)
+                """, new MapSqlParameterSource()
+                .addValue("id", r.id()).addValue("transactionId", r.transactionId()).addValue("amount", r.amount())
+                .addValue("repaidOn", r.repaidOn()).addValue("repaymentId", r.repaymentId())
+                .addValue("createdAt", r.createdAt())) > 0;
+    }
+
     /**
      * Called when transactions are deleted: a charge's repayments go with it, and a deleted credit
      * takes its repayment with it -- the record was that credit.
