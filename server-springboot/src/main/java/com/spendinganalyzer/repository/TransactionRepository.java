@@ -446,7 +446,8 @@ public class TransactionRepository {
     /**
      * All credit rows in income categories, the mirror of {@link #findSpendingTransactions} for
      * detecting recurring income. A confirmed refund is money back, not income, so it's left out --
-     * as is money paid back toward a split charge.
+     * as is a credit that's wholly money paid back toward split charges (one only partly so comes
+     * back at its full amount -- these are rows, not totals).
      */
     public List<Transaction> findIncomeTransactions(Long accountId, DateRange range) {
         StringBuilder sql = new StringBuilder(SELECT_WITH_ACCOUNT).append("""
@@ -454,7 +455,7 @@ public class TransactionRepository {
                  WHERE t.type = 'credit'
                    AND COALESCE(c.is_income, 0) = 1
                 """).append("   AND ").append(RefundPairRepository.NOT_A_REFUND)
-                .append(" AND ").append(SplitRepaymentRepository.NOT_A_REPAYMENT);
+                .append(" AND ").append(SplitRepaymentRepository.NOT_FULLY_REPAID);
         MapSqlParameterSource params = new MapSqlParameterSource();
         if (accountId != null) {
             sql.append(" AND t.account_id = :accountId");

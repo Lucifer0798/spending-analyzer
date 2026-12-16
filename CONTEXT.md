@@ -516,8 +516,8 @@ Known gap: History's Undo can restore an old split onto a purchase paired with a
 is owed by whoever `split_note` names. `split_repayments` (V33) records money coming back: amount,
 date, and optionally the credit it arrived as (`repayment_id`, unique). `OwedService`: owed = amount
 - share, outstanding = owed - repaid (cents; a split with nothing outstanding isn't listed). A linked
-credit leaves income (`SplitRepaymentRepository.NOT_A_REPAYMENT` in `INCOME_FILTER` and
-`findIncomeTransactions`) -- but only while its charge is still split, so clearing a split (or an
+credit leaves income (`SplitRepaymentRepository.REPAID_AMOUNT`, by amount; see below) -- but only
+while its charge is still split, so clearing a split (or an
 Undo that does) needs no clean-up and splitting again brings it back. Spending is untouched: it
 already counts only the share. Suggestions per charge: credits in its currency, unsplit, not a
 transfer/refund/linked, 3 days before to 90 after, no more than outstanding, and either naming
@@ -535,9 +535,11 @@ more splits per name and currency); a note naming several people puts a split in
 not what that person owes. Names need three letters or more (`WORD`), so "Jo" is never grouped or
 matched. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
 filtered either, and a filtered card could open onto nothing -- and both still render in the
-Dashboard's "no spending for this account and date range" empty state (review round six). Known
-gap: a credit spread over several splits leaves income as a whole while any of those charges is
-still split, so clearing one of them doesn't bring its part back. Each split carries `quietDays`
+Dashboard's "no spending for this account and date range" empty state (review round six). A linked
+credit leaves income by amount: `SplitRepaymentRepository.REPAID_AMOUNT` (what's allocated from it
+to charges still split) comes off it in `EFFECTIVE_AMOUNT`, and `INCOME_FILTER` drops it only when
+that's all of it (`NOT_FULLY_REPAID`) -- so clearing one of several splits a payment covered brings
+back just that split's part. Each split carries `quietDays`
 (since the later of the charge and its latest repayment -- one dated before the charge doesn't
 count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
 `Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and

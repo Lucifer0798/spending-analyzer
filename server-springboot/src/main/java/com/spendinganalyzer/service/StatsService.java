@@ -74,15 +74,18 @@ public class StatsService {
      * call site needing its own COALESCE.
      *
      * <p>Less any confirmed refunds of it (V32), never below zero -- a split purchase refunded
-     * in full would otherwise go negative. On a credit there's nothing to take off.
+     * in full would otherwise go negative. On a credit, less what of it is money paid back toward
+     * splits (V33) -- the others' money, not income. Each subtraction is zero on the other kind.
      */
     private static final String EFFECTIVE_AMOUNT =
-            "MAX(0, COALESCE(t.split_share, t.amount) - " + RefundPairRepository.REFUNDED_AMOUNT + ")";
+            "MAX(0, COALESCE(t.split_share, t.amount) - " + RefundPairRepository.REFUNDED_AMOUNT
+                    + " - " + SplitRepaymentRepository.REPAID_AMOUNT + ")";
 
     /**
      * The mirror of {@link #SPEND_FILTER} for the credit side: deposits in income categories --
-     * but not a confirmed refund, which is money back on a purchase rather than income, nor money
-     * paid back toward a split charge, which was never yours (V33).
+     * but not a confirmed refund, which is money back on a purchase rather than income, nor a credit
+     * that's wholly money paid back toward split charges, which was never yours (V33). A credit only
+     * partly so counts for the rest ({@link #EFFECTIVE_AMOUNT}).
      */
     private static final String INCOME_FILTER = """
             FROM transactions t
@@ -90,7 +93,7 @@ public class StatsService {
             LEFT JOIN accounts a ON a.id = t.account_id
             WHERE t.type = 'credit'
               AND COALESCE(c.is_income, 0) = 1
-            """ + "  AND " + RefundPairRepository.NOT_A_REFUND + " AND " + SplitRepaymentRepository.NOT_A_REPAYMENT + " ";
+            """ + "  AND " + RefundPairRepository.NOT_A_REFUND + " AND " + SplitRepaymentRepository.NOT_FULLY_REPAID + " ";
 
     /** Account, currency and date-range predicates, appended to {@link #SPEND_FILTER}. */
     private static String filters(Long accountId, DateRange range, String currency) {
