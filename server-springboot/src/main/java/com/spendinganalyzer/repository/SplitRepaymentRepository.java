@@ -19,13 +19,17 @@ import java.util.Set;
 public class SplitRepaymentRepository {
 
     /**
-     * {@code t} isn't money paid back toward a split -- the others' money, not income. Only while
-     * the charge it repays is still split, so clearing a split brings the credit back as it's filed.
-     * For SQL that aliases transactions as {@code t}.
+     * How much of the credit {@code t} is money paid back toward splits -- the others' money, not
+     * income. Counts only charges still split, so clearing a split brings its part of the credit
+     * back as it's filed (one payment can cover several splits, V34). For SQL that aliases
+     * transactions as {@code t}; zero on anything that isn't a linked credit.
      */
-    public static final String NOT_A_REPAYMENT = "NOT EXISTS (SELECT 1 FROM split_repayments sr"
+    public static final String REPAID_AMOUNT = "(SELECT COALESCE(SUM(sr.amount), 0) FROM split_repayments sr"
             + " JOIN transactions s ON s.id = sr.transaction_id"
             + " WHERE sr.repayment_id = t.id AND s.split_share IS NOT NULL)";
+
+    /** {@code t} isn't wholly money paid back -- some of it, at least, is the credit's own. */
+    public static final String NOT_FULLY_REPAID = REPAID_AMOUNT + " < t.amount - 0.005";
 
     private final NamedParameterJdbcTemplate jdbc;
 

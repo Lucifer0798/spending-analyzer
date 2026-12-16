@@ -149,4 +149,35 @@ class SettleUpTest {
         assertThat(api.settle(Map.of("transactionIds", List.of(second), "repaymentId", "x")).getStatusCode().value()).isEqualTo(400);
         assertThat(api.settle(Map.of("transactionIds", List.of(999_999))).getStatusCode().value()).isEqualTo(404);
     }
+
+    @Test
+    @DisplayName("a payment spread over splits leaves income by amount: clearing one split brings back just its part")
+    void incomeByAmount() {
+        long first = split("2026-05-01", "TRATTORIA", 90, 45, "Sam owes half");      // 45 owed
+        long second = split("2026-05-10", "TAPAS BAR", 90, 30, "Sam owes the rest");  // 60 owed
+        long zelle = add("2026-05-20", "ZELLE FROM SAM", 75, "credit", "Income", Account.DEFAULT_ID);
+        add("2026-05-28", "PAYROLL", 1000, "credit", "Income", Account.DEFAULT_ID);
+        owed.settle(List.of(first, second), zelle, null);                            // 45 + 30
+        assertThat(income()).isEqualTo(1000.0);
+        assertThat(incomeRows()).containsExactly("PAYROLL");
+
+        transactions.updateSplit(first, null, null);       // its 45 is the credit's own again
+        assertThat(income()).isEqualTo(1045.0);
+        assertThat(incomeRows()).containsExactlyInAnyOrder("PAYROLL", "ZELLE FROM SAM");
+
+        transactions.updateSplit(second, null, null);
+        assertThat(income()).isEqualTo(1075.0);
+
+        transactions.updateSplit(first, 45.0, "Sam owes half");
+        assertThat(income()).isEqualTo(1030.0);
+    }
+
+    private double income() {
+        return stats.computeIncomeTotal(Account.DEFAULT_ID, DateRange.ALL);
+    }
+
+    private List<String> incomeRows() {
+        return transactions.findIncomeTransactions(Account.DEFAULT_ID, DateRange.ALL).stream()
+                .map(Transaction::description).toList();
+    }
 }

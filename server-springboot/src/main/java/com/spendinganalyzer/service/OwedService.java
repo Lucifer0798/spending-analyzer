@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
  *
  * <p>A charge's <em>owed</em> is its amount less your share; <em>outstanding</em> is owed less what's
  * been repaid. A repayment can be linked to the credit it arrived as (a Zelle from Sam), which then
- * stops counting as income -- {@code SplitRepaymentRepository.NOT_A_REPAYMENT}. Spending doesn't
+ * stops counting as income -- {@code SplitRepaymentRepository.REPAID_AMOUNT}, by amount. Spending doesn't
  * change either way: it already counts only your share.
  */
 @Service
