@@ -532,8 +532,10 @@ what's allocated from a credit never exceeds it. A credit already linked anywher
 linked again. `Owed.people` groups open splits by each name `namesIn` finds in their notes (two or
 more splits per name and currency); a note naming several people puts a split in several groups, and
 "All paid back" for one person settles those splits in full -- the group says "splits naming them",
-not what that person owes. Names need three letters or more (`WORD`), so "Jo" is never grouped or
-matched. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
+not what that person owes. Names are words of three letters or more (`WORD`), plus a capitalized two-letter word that
+isn't a common short one (`SHORT_NAME`, less `NOT_SHORT_NAMES`: "Me and Jo" names Jo, not "Me"; a
+lower-case "jo" doesn't count). Descriptions are matched on words of two letters up
+(`DESCRIPTION_WORD`), so "ZELLE FROM JO K" finds Jo. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
 filtered either, and a filtered card could open onto nothing -- and both still render in the
 Dashboard's "no spending for this account and date range" empty state (review round six). A linked
 credit leaves income by amount: `SplitRepaymentRepository.REPAID_AMOUNT` (what's allocated from it

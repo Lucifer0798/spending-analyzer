@@ -56,6 +56,18 @@ public class OwedService {
             "third", "thirds", "quarter", "all", "one", "two", "three", "four", "five", "of", "to");
     private static final Pattern WORD = Pattern.compile("[A-Za-z]{3,}");
 
+    /**
+     * A two-letter name -- Jo, Al, Ed -- counts only written as one, capitalized, and not one of
+     * the short words that start a sentence just as often: "Me and Jo" names Jo, not "Me".
+     */
+    private static final Pattern SHORT_NAME = Pattern.compile("\\b[A-Z][a-z]\\b");
+    private static final Set<String> NOT_SHORT_NAMES = Set.of(
+            "me", "we", "us", "my", "he", "it", "is", "be", "to", "of", "in", "on", "at", "by", "or", "so",
+            "up", "no", "do", "go", "an", "am", "as", "if", "ok", "hi", "oh", "ah", "re", "vs", "pm", "mr", "ms", "dr");
+
+    /** Words in a description a name could match -- two letters and up, so "ZELLE FROM JO K" names Jo. */
+    private static final Pattern DESCRIPTION_WORD = Pattern.compile("[A-Za-z]{2,}");
+
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionRepository transactions;
     private final SplitRepaymentRepository repayments;
@@ -306,7 +318,11 @@ public class OwedService {
         return transactions.findByIds(ids);
     }
 
-    /** The people a split note names: its words, less the ones that say what the split is. */
+    /**
+     * The people a split note names: its words of three letters or more, less the ones that say what
+     * the split is ("owes", "half"), plus capitalized two-letter names (Jo, Al) that aren't common
+     * short words ("Me", "Up").
+     */
     static Set<String> namesIn(String note) {
         Set<String> names = new HashSet<>();
         if (note == null) return names;
@@ -315,11 +331,16 @@ public class OwedService {
             String word = m.group().toLowerCase(Locale.ROOT);
             if (!NOT_NAMES.contains(word)) names.add(word);
         }
+        Matcher shortName = SHORT_NAME.matcher(note);
+        while (shortName.find()) {
+            String word = shortName.group().toLowerCase(Locale.ROOT);
+            if (!NOT_SHORT_NAMES.contains(word)) names.add(word);
+        }
         return names;
     }
 
     private static boolean mentions(String description, Set<String> names) {
-        Matcher m = WORD.matcher(description);
+        Matcher m = DESCRIPTION_WORD.matcher(description);
         while (m.find()) {
             if (names.contains(m.group().toLowerCase(Locale.ROOT))) return true;
         }
