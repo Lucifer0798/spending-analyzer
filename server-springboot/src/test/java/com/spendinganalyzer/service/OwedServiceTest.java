@@ -89,6 +89,12 @@ class OwedServiceTest {
         assertThat(OwedService.namesIn("Sam owes half")).containsExactly("sam");
         assertThat(OwedService.namesIn("Split 3 ways with Alex and Sam")).containsExactlyInAnyOrder("alex", "sam");
         assertThat(OwedService.namesIn(null)).isEmpty();
+        // Two-letter names count when capitalized, unless they're everyday short words.
+        assertThat(OwedService.namesIn("Jo owes half")).containsExactly("jo");
+        assertThat(OwedService.namesIn("Movie with Jo and Al")).containsExactlyInAnyOrder("movie", "jo", "al");
+        assertThat(OwedService.namesIn("Me and Sam")).containsExactly("sam");
+        assertThat(OwedService.namesIn("Up to Ed, so he owes me")).containsExactly("ed");
+        assertThat(OwedService.namesIn("jo owes half")).isEmpty();
     }
 
     @Test

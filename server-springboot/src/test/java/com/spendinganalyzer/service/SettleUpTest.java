@@ -180,4 +180,18 @@ class SettleUpTest {
         return transactions.findIncomeTransactions(Account.DEFAULT_ID, DateRange.ALL).stream()
                 .map(Transaction::description).toList();
     }
+
+    @Test
+    @DisplayName("a two-letter name groups splits and finds the payment that names them")
+    void shortNames() {
+        long first = split("2026-06-01", "NOODLE BAR", 40, 20, "Jo owes half");
+        long second = split("2026-06-08", "CINEMA", 30, 15, "Movie with Jo");
+        long zelle = add("2026-06-12", "ZELLE FROM JO K", 25, "credit", "Income", Account.DEFAULT_ID);   // not the total: found by name
+        add("2026-06-13", "ZELLE TO US BANK", 20, "credit", "Income", Account.DEFAULT_ID);   // "US" names nobody
+
+        OwedService.Person jo = owed.list(null).people().stream().filter(p -> p.name().equals("Jo")).findFirst().orElseThrow();
+        assertThat(jo.transactionIds()).containsExactly(first, second);
+        assertThat(jo.outstanding()).isEqualTo(35.0);
+        assertThat(jo.suggestions()).extracting(Transaction::id).containsExactly(zelle);
+    }
 }
