@@ -498,7 +498,9 @@ transfer pairs and split repayments the deleted rows were in (`Payload.links`, r
 `recordDelete` before the controller drops them). Undo puts each back, id and all (`INSERT OR
 IGNORE`), once both its transactions exist again -- unless one has been claimed by something else
 since (a credit now a refund, a transfer half or another split's repayment, or a purchase now
-refunded), which keeps the newer claim. A link whose other side is still deleted is skipped; that
+refunded), which keeps the newer claim -- or it no longer fits (review round seven): a refund goes
+back only onto a purchase not split since and not refunded past its price by it, and a repayment
+only if it doesn't repay more than its split charge now owes (it may have been paid back by hand). A link whose other side is still deleted is skipped; that
 other side's own delete entry won't hold it either, since it was already gone. Entries from before
 this have no `links` and undo just the rows. `UndoDeleteKeepsLinksTest` covers it.
 
