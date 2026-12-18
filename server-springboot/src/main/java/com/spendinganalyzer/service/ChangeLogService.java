@@ -266,7 +266,7 @@ public class ChangeLogService {
             if (!exists(p.purchaseId()) || !exists(p.refundId())) continue;
             if (RefundPair.CONFIRMED.equals(p.status())
                     && (transferHalves.contains(p.purchaseId()) || transferHalves.contains(p.refundId())
-                        || repayments.contains(p.refundId()))) continue;
+                        || repayments.contains(p.refundId()) || !refundStillFits(p))) continue;
             if (refundPairs.restore(p)) back++;
         }
         for (TransferPair p : links.transferPairs()) {
@@ -285,9 +285,40 @@ public class ChangeLogService {
                                 && !links.splitRepayments().contains(other));
                 if (linkedElsewhere || refunds.contains(r.repaymentId()) || transferHalves.contains(r.repaymentId())) continue;
             }
+            if (!repaymentStillFits(r)) continue;
             if (splitRepayments.restore(r)) back++;
         }
         return back;
+    }
+
+    private static long cents(double amount) {
+        return Math.round(amount * 100);
+    }
+
+    /**
+     * A confirmed refund goes back only onto a purchase it still fits: not split since (a split
+     * purchase can't have a refund, nor a refunded one be split), and not refunded so much since
+     * that this one would take it past what it cost.
+     */
+    private boolean refundStillFits(RefundPair p) {
+        Transaction purchase = transactions.findById(p.purchaseId()).orElseThrow();
+        Transaction refund = transactions.findById(p.refundId()).orElseThrow();
+        if (purchase.splitShare() != null) return false;
+        Long refunded = refundPairs.refundedCentsByPurchase().get(p.purchaseId());
+        return (refunded == null ? 0 : refunded) + cents(refund.amount()) <= cents(purchase.amount());
+    }
+
+    /**
+     * A repayment goes back only if it doesn't repay more than the split charge owes -- it may have
+     * been paid back some other way since. On a charge no longer split it counts for nothing, so
+     * it can go back as it was.
+     */
+    private boolean repaymentStillFits(SplitRepayment r) {
+        Transaction charge = transactions.findById(r.transactionId()).orElseThrow();
+        if (charge.splitShare() == null) return true;
+        long owed = cents(charge.amount()) - cents(charge.splitShare());
+        Double repaid = splitRepayments.repaidByTransaction(List.of(r.transactionId())).get(r.transactionId());
+        return (repaid == null ? 0 : cents(repaid)) + cents(r.amount()) <= owed;
     }
 
     private boolean exists(long transactionId) {

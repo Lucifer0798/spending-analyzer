@@ -195,4 +195,42 @@ class UndoDeleteKeepsLinksTest {
         assertThat(transactions.findById(out)).isPresent();
         assertThat(transferPairs.findAll()).isEmpty();
     }
+
+    @Test
+    @DisplayName("a repayment isn't brought back if the charge has been paid back since -- it would repay more than was owed")
+    void repaymentDoesNotOverpay() {
+        long dinner = add("2026-05-01", "TRATTORIA", 90, "debit", "Dining & Coffee");
+        transactions.updateSplit(dinner, 30.0, "Sam owes the rest");        // 60 owed
+        long zelle = add("2026-05-04", "ZELLE FROM SAM", 40, "credit", "Income");
+        owed.record(dinner, null, zelle, null);
+        api.delete(zelle);
+        owed.record(dinner, null, null, null);                              // the 60 marked paid back by hand
+
+        changeLog.undo(latestEntry()).orElseThrow();
+
+        assertThat(transactions.findById(zelle)).isPresent();
+        assertThat(repayments.findForTransactions(List.of(dinner))).extracting("amount").containsExactly(60.0);
+        assertThat(stats.computeIncomeTotal(Account.DEFAULT_ID, DateRange.ALL)).isEqualTo(40.0);
+    }
+
+    @Test
+    @DisplayName("a refund isn't brought back if it would refund more than the purchase, or the purchase has been split since")
+    void refundStillFits() {
+        long jacket = add("2026-03-01", "OUTDOOR STORE", 250, "debit", "Shopping");
+        long back = add("2026-03-20", "OUTDOOR STORE", 250, "credit", "Income");
+        long other = add("2026-03-21", "OUTDOOR STORE", 250, "credit", "Income");
+        refunds.confirm(List.of(new RefundMatchingService.PairRef(jacket, back)));
+        api.delete(back);
+        refunds.confirm(List.of(new RefundMatchingService.PairRef(jacket, other)));   // refunded in full again
+        changeLog.undo(latestEntry()).orElseThrow();
+        assertThat(refundPairs.findAll()).extracting("refundId").containsExactly(other);
+
+        long dinner = add("2026-04-01", "TRATTORIA", 100, "debit", "Dining & Coffee");
+        long part = add("2026-04-05", "TRATTORIA REFUND", 40, "credit", "Income");
+        refunds.confirm(List.of(new RefundMatchingService.PairRef(dinner, part)));
+        api.delete(part);
+        transactions.updateSplit(dinner, 50.0, "Sam owes half");               // allowed: no refund paired now
+        changeLog.undo(latestEntry()).orElseThrow();
+        assertThat(refundPairs.findAll()).extracting("refundId").containsExactly(other);
+    }
 }
