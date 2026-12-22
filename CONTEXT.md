@@ -534,8 +534,11 @@ what's allocated from a credit never exceeds it. A credit already linked anywher
 linked again. `Owed.people` groups open splits by each name `namesIn` finds in their notes (two or
 more splits per name and currency); a note naming several people puts a split in several groups, and
 "All paid back" for one person settles those splits in full -- the group says "splits naming them",
-not what that person owes. Names are words of three letters or more (`WORD`), plus a capitalized two-letter word that
-isn't a common short one (`SHORT_NAME`, less `NOT_SHORT_NAMES`: "Me and Jo" names Jo, not "Me"; a
+not what that person owes. When a note writes a capitalized name past its first word ("Movie with Jo"), capitalization is the
+signal (`capitalizedNames`): only Title-case words count, and the first word only when what follows
+reads like a name ("Sam and Jo", "Sam, Jo", "Sam owes", "Sam's") -- so "Movie" or "Concert" starting
+a sentence isn't a person. Otherwise names are words of three letters or more (`WORD`), plus a
+capitalized two-letter word that isn't a common short one (`SHORT_NAME`, less `NOT_SHORT_NAMES`: "Me and Jo" names Jo, not "Me"; a
 lower-case "jo" doesn't count). Descriptions are matched on words of two letters up
 (`DESCRIPTION_WORD`), so "ZELLE FROM JO K" finds Jo. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
 filtered either, and a filtered card could open onto nothing -- and both still render in the
