@@ -326,6 +326,7 @@ public class OwedService {
     static Set<String> namesIn(String note) {
         Set<String> names = new HashSet<>();
         if (note == null) return names;
+        if (hasCapitalizedName(note)) return capitalizedNames(note);
         Matcher m = WORD.matcher(note);
         while (m.find()) {
             String word = m.group().toLowerCase(Locale.ROOT);
@@ -335,6 +336,51 @@ public class OwedService {
         while (shortName.find()) {
             String word = shortName.group().toLowerCase(Locale.ROOT);
             if (!NOT_SHORT_NAMES.contains(word)) names.add(word);
+        }
+        return names;
+    }
+
+    /** A Title-case word, as names are written: "Jo", "Priya" -- not "JO", not "jo". */
+    private static final Pattern TITLE_WORD = Pattern.compile("\\b[A-Z][a-z]+\\b");
+    /** What follows a name at the start of a note: "Sam and Jo", "Sam, Jo", "Sam owes", "Sam's share". */
+    private static final Pattern AFTER_A_LEADING_NAME = Pattern.compile("^(\\s*(,|&)|\\s+(and|owes?|paid|pays)\\b|'s\\b)");
+
+    private static boolean nameLike(String titleWord) {
+        String word = titleWord.toLowerCase(Locale.ROOT);
+        return word.length() == 2 ? !NOT_SHORT_NAMES.contains(word) : !NOT_NAMES.contains(word);
+    }
+
+    /**
+     * Whether the note writes a name capitalized somewhere past its first word -- "Movie with Jo".
+     * Then capitalization is the signal, and a note's capitalized first word is only a sentence
+     * starting ("Movie", "Concert") unless it reads like a name.
+     */
+    private static boolean hasCapitalizedName(String note) {
+        Matcher m = TITLE_WORD.matcher(note);
+        while (m.find()) {
+            if (m.start() > firstWordStart(note) && nameLike(m.group())) return true;
+        }
+        return false;
+    }
+
+    private static int firstWordStart(String note) {
+        Matcher first = Pattern.compile("[A-Za-z]").matcher(note);
+        return first.find() ? first.start() : 0;
+    }
+
+    /**
+     * The capitalized names in a note that writes them so: every Title-case word past the first
+     * that isn't one of the words saying what the split is, and the first word only when what
+     * follows it reads like a name -- "Sam and Jo", "Sam, Jo and Al", "Sam owes" -- not "Movie with".
+     */
+    private static Set<String> capitalizedNames(String note) {
+        Set<String> names = new HashSet<>();
+        int first = firstWordStart(note);
+        Matcher m = TITLE_WORD.matcher(note);
+        while (m.find()) {
+            if (!nameLike(m.group())) continue;
+            if (m.start() == first && !AFTER_A_LEADING_NAME.matcher(note.substring(m.end())).find()) continue;
+            names.add(m.group().toLowerCase(Locale.ROOT));
         }
         return names;
     }

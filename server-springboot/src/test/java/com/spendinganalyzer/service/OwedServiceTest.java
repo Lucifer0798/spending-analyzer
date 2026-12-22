@@ -91,10 +91,21 @@ class OwedServiceTest {
         assertThat(OwedService.namesIn(null)).isEmpty();
         // Two-letter names count when capitalized, unless they're everyday short words.
         assertThat(OwedService.namesIn("Jo owes half")).containsExactly("jo");
-        assertThat(OwedService.namesIn("Movie with Jo and Al")).containsExactlyInAnyOrder("movie", "jo", "al");
+        assertThat(OwedService.namesIn("Movie with Jo and Al")).containsExactlyInAnyOrder("jo", "al");
         assertThat(OwedService.namesIn("Me and Sam")).containsExactly("sam");
         assertThat(OwedService.namesIn("Up to Ed, so he owes me")).containsExactly("ed");
         assertThat(OwedService.namesIn("jo owes half")).isEmpty();
+        // A capitalized name past the first word makes capitalization the signal: a sentence's first
+        // word isn't a name unless it reads like one.
+        assertThat(OwedService.namesIn("Concert with Priya and Dev")).containsExactlyInAnyOrder("priya", "dev");
+        assertThat(OwedService.namesIn("Gift for Lee's birthday")).containsExactly("lee");
+        assertThat(OwedService.namesIn("Sam and Jo")).containsExactlyInAnyOrder("sam", "jo");
+        assertThat(OwedService.namesIn("Sam, Jo and Al")).containsExactlyInAnyOrder("sam", "jo", "al");
+        assertThat(OwedService.namesIn("Sam owes more than Jo")).containsExactlyInAnyOrder("sam", "jo");
+        assertThat(OwedService.namesIn("Sam's share, Jo too")).containsExactlyInAnyOrder("sam", "jo");
+        // No capitalized name past the first word: every word that isn't about the split, as before.
+        assertThat(OwedService.namesIn("sam owes half")).containsExactly("sam");
+        assertThat(OwedService.namesIn("SAM OWES HALF")).containsExactly("sam");
     }
 
     @Test
