@@ -33,6 +33,12 @@ public class OwedController {
         return service.list(accountId);
     }
 
+    /** Every payment recorded as money paid back, newest first -- undo one with its {@code ids}. */
+    @GetMapping("/repayments")
+    public Map<String, Object> history() {
+        return Map.of("repayments", service.history());
+    }
+
     /**
      * Records a repayment toward split charge {@code id}. Body, all optional:
      * {@code {"repaymentId": 12}} links the credit it arrived as (its amount and date);

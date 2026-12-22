@@ -786,6 +786,19 @@ export interface OwedSplit {
 }
 
 /**
+ * One payment recorded as money paid back. A credit that covered several splits is one of these with
+ * several parts, and is undone whole: send all its `ids`.
+ */
+export interface RecordedRepayment {
+  ids: number[];
+  repaidOn: string;
+  amount: number;
+  /** The transaction it arrived as; null when recorded by hand. */
+  credit: Transaction | null;
+  parts: { amount: number; charge: Transaction }[];
+}
+
+/**
  * Someone named in two or more open splits, for settling them together. A note can name several
  * people, so a split can be in more than one group; `outstanding` is what's owed on these splits.
  */

@@ -194,4 +194,44 @@ class SettleUpTest {
         assertThat(jo.outstanding()).isEqualTo(35.0);
         assertThat(jo.suggestions()).extracting(Transaction::id).containsExactly(zelle);
     }
+
+    @Test
+    @DisplayName("the history lists every payment, settled splits included; one that covered several splits is one entry, undone whole")
+    void history() {
+        long first = split("2026-05-01", "TRATTORIA", 90, 45, "Sam owes half");
+        long second = split("2026-05-10", "TAPAS BAR", 90, 30, "Sam owes the rest");
+        long zelle = add("2026-05-20", "ZELLE FROM SAM", 75, "credit", "Income", Account.DEFAULT_ID);
+        owed.settle(List.of(first, second), zelle, null);          // 45 + 30
+        owed.record(second, 10.0, null, "2026-06-01");
+        owed.record(second, null, null, "2026-06-01");             // the last 20: everything's settled
+        assertThat(owed.list(null).splits()).isEmpty();
+
+        var all = owed.history();
+        assertThat(all).extracting(r -> r.amount()).containsExactly(20.0, 10.0, 75.0);
+        var payment = all.get(2);
+        assertThat(payment.repaidOn()).isEqualTo("2026-05-20");
+        assertThat(payment.credit().id()).isEqualTo(zelle);
+        assertThat(payment.ids()).hasSize(2);
+        assertThat(payment.parts()).extracting(p -> p.charge().id(), p -> p.amount()).containsExactly(
+                org.assertj.core.groups.Tuple.tuple(first, 45.0), org.assertj.core.groups.Tuple.tuple(second, 30.0));
+        assertThat(all.get(0).credit()).isNull();
+
+        owed.undoAll(payment.ids());
+        assertThat(owed.history()).extracting(r -> r.amount()).containsExactly(20.0, 10.0);
+        assertThat(outstanding(first)).isEqualTo(45.0);
+        assertThat(outstanding(second)).isEqualTo(30.0);
+        assertThat(owed.settle(List.of(first, second), zelle, null)).hasSize(2);   // free to record again
+    }
+
+    @Test
+    @DisplayName("a repayment on a charge no longer split stays in the history, so it can still be undone")
+    void historyKeepsUnsplitCharges() {
+        long dinner = split("2026-05-01", "TRATTORIA", 90, 45, "Sam owes half");
+        owed.record(dinner, 45.0, null, "2026-05-08");
+        transactions.updateSplit(dinner, null, null);
+
+        assertThat(owed.history()).singleElement()
+                .satisfies(r -> assertThat(r.parts().get(0).charge().splitShare()).isNull());
+        assertThat((List<?>) api.history().get("repayments")).hasSize(1);
+    }
 }

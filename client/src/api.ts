@@ -51,6 +51,7 @@ import type {
   Transaction,
   TransactionWithTags,
   OwedResponse,
+  RecordedRepayment,
   RefundPairView,
   RefundSuggestionsResponse,
   TransferPairView,
@@ -954,6 +955,11 @@ export function settleSplits(transactionIds: number[], repaymentId?: number) {
     method: "POST",
     body: JSON.stringify({ transactionIds, repaymentId }),
   });
+}
+
+/** Every payment recorded as money paid back, newest first -- settled splits' included. */
+export function fetchRepayments() {
+  return request<{ repayments: RecordedRepayment[] }>("/owed/repayments");
 }
 
 /** Takes several recorded repayments back together. */

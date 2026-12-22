@@ -178,6 +178,7 @@ export function OwedCard({ focus = false }: Props) {
           <button onClick={undo} className="font-medium underline">
             Undo
           </button>
+          <span className="text-slate-500"> · older ones are under Manage → Repayments</span>
         </p>
       )}
 
