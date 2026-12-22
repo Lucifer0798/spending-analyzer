@@ -183,7 +183,7 @@ server-springboot/          Spring Boot backend
     model/ dto/             Data shapes
   src/main/resources/
     db/migration/           Versioned schema migrations (V1–V30)
-  src/test/                 753 tests
+  src/test/                 755 tests
   pom.xml                   The `frontend` profile builds the client into the jar
 
 Dockerfile                  Multi-stage build producing the single deployable image
@@ -327,6 +327,7 @@ All endpoints live under `/api`.
 | `GET` `POST` `DELETE` | `/transfers` | Matched and dismissed pairs; `/transfers/confirm` and `/transfers/dismiss` take `{"pairs": [{"debit_id", "credit_id"}]}`; `DELETE /transfers/{id}` undoes one |
 | `GET` | `/refunds/suggestions` | Likely refunds — a credit from a merchant you bought from, same account, at most 120 days after, no more than what's left of the purchase (`limit`, default 50; `batchId` keeps only pairs with a side from that upload) |
 | `GET` | `/owed` | Split charges with money still owed to you, each with what's repaid, what's outstanding and likely repayment credits; totals per currency (`accountId`) |
+| `GET` | `/owed/repayments` | Every payment recorded as money paid back, newest first, settled splits included; undo one by sending its `ids` to `/owed/repayments/undo` |
 | `POST` | `/owed/settle` | Settle several split charges at once: `{"transactionIds", "repaymentId"}` spreads that credit over them, oldest first; without `repaymentId` each is paid back in full today. `POST /owed/repayments/undo {"ids"}` takes a batch back |
 | `POST` `DELETE` | `/owed/{id}/repayments` | Record money paid back toward split charge `id`: `{"repaymentId"}` links the credit it came as, else `{"amount", "repaidOn"}` (default: all outstanding, today); `DELETE /owed/repayments/{id}` takes one back |
 | `GET` `POST` `DELETE` | `/refunds` | Paired and dismissed refunds; `/refunds/confirm` and `/refunds/dismiss` take `{"pairs": [{"purchaseId", "refundId"}]}`; `DELETE /refunds/{id}` unpairs one |
@@ -972,7 +973,7 @@ cd client && npm run lint && npm run build
 docker build -t spending-analyzer .
 ```
 
-**Tests (753).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
+**Tests (755).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
 file-parsing edge cases, merchant name cleanup, and recurring detection — including the negative
 cases that keep groceries and coffee *out* of the recurring list. A smoke test boots the whole
 application with no configuration at all, which is how CI runs it, and catches broken wiring or a failed
@@ -1049,6 +1050,8 @@ Nothing open right now — see Done below.
 
 ### Done
 
+- ~~Repayment history~~ — Manage → Repayments lists every payment recorded as money paid back, settled
+  splits included, each with Undo; one that covered several splits is one entry, undone whole
 - ~~Settle up by person~~ — someone named in two or more open splits gets a row on the Owed card
   ("Sam · $41.09 on 2 splits"): mark them all paid back, or pick the one payment that covered them,
   spread over the splits oldest first

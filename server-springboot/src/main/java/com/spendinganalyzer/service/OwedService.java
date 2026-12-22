@@ -1,6 +1,7 @@
 package com.spendinganalyzer.service;
 
 import com.spendinganalyzer.dto.OwedSplit;
+import com.spendinganalyzer.dto.RecordedRepayment;
 import com.spendinganalyzer.model.SplitRepayment;
 import com.spendinganalyzer.model.Transaction;
 import com.spendinganalyzer.repository.RefundPairRepository;
@@ -298,7 +299,38 @@ public class OwedService {
         return credit;
     }
 
-    /** Takes several recorded repayments back together -- the Undo after settling. */
+    /**
+     * Every payment recorded as money paid back, the most recent first -- settled splits' included,
+     * which the Owed card no longer shows. Rows from one credit are one payment.
+     */
+    public List<RecordedRepayment> history() {
+        Map<String, List<SplitRepayment>> payments = new LinkedHashMap<>();
+        for (SplitRepayment r : repayments.findAll()) {
+            payments.computeIfAbsent(r.repaymentId() != null ? "credit:" + r.repaymentId() : "row:" + r.id(),
+                    k -> new ArrayList<>()).add(r);
+        }
+        Set<Long> ids = new HashSet<>();
+        payments.values().forEach(rows -> rows.forEach(r -> {
+            ids.add(r.transactionId());
+            if (r.repaymentId() != null) ids.add(r.repaymentId());
+        }));
+        Map<Long, Transaction> byId = transactions.findByIds(List.copyOf(ids)).stream()
+                .collect(Collectors.toMap(Transaction::id, Function.identity()));
+
+        return payments.values().stream()
+                .map(rows -> new RecordedRepayment(
+                        rows.stream().map(SplitRepayment::id).toList(),
+                        rows.get(0).repaidOn(),
+                        rows.stream().mapToLong(r -> cents(r.amount())).sum() / 100.0,
+                        rows.get(0).repaymentId() == null ? null : byId.get(rows.get(0).repaymentId()),
+                        rows.stream().filter(r -> byId.containsKey(r.transactionId()))
+                                .map(r -> new RecordedRepayment.Part(r.amount(), byId.get(r.transactionId()))).toList()))
+                .sorted(Comparator.comparing(RecordedRepayment::repaidOn).reversed()
+                        .thenComparing(r -> r.ids().get(0), Comparator.reverseOrder()))
+                .toList();
+    }
+
+    /** Takes several recorded repayments back together -- the Undo after settling, or from the history. */
     @Transactional
     public int undoAll(List<Long> repaymentRecordIds) {
         int undone = 0;

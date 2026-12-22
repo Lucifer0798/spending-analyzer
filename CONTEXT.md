@@ -527,7 +527,11 @@ someone from the note (`namesIn` drops words like "owes"/"half"/"split") or exac
 amount -- both first, then a name, then the amount. Recording refuses: not a split charge, nothing
 outstanding, more than outstanding, a debit, a split credit, an already-linked credit, a confirmed
 refund, another currency. Deleting the charge or the credit drops its rows. Undo is
-`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. **One payment can settle several splits** (V34 dropped
+`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. The Owed card drops a settled split and
+undoes only the last action, so `GET /owed/repayments` (`OwedService.history`, Manage → Repayments)
+lists them all. Rows from one credit are one entry (`RecordedRepayment`) undone together: undoing
+only some would leave the credit part used, and a linked credit can't be recorded again. A charge no
+longer split keeps its entry, marked as not counting. **One payment can settle several splits** (V34 dropped
 the one-row-per-credit unique index): `settle` spreads a credit over the given splits oldest first,
 each taking what's outstanding until it runs out, and refuses a credit bigger than their total, so
 what's allocated from a credit never exceeds it. A credit already linked anywhere still can't be
