@@ -287,7 +287,9 @@ public class TransactionController {
             return ResponseEntity.badRequest().body(new ErrorResponse("Set split_share before adding a note."));
         }
         double amountAfter = amount != null ? amount : existing.get().amount();
-        if (share != null && (share < 0 || share > amountAfter)) {
+        // Only when one of the two is being set: a share already over the amount, from before this was
+        // checked, shouldn't stand in the way of a new category.
+        if (share != null && (editsShare || amount != null) && (share < 0 || share > amountAfter)) {
             return ResponseEntity.badRequest().body(new ErrorResponse(editsShare
                     ? "split_share must be between 0 and the transaction amount (" + amountAfter + ")."
                     : String.format(Locale.ROOT, "Your share of this split is %.2f, so the amount can't be less than that."

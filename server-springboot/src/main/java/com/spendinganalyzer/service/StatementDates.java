@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -13,8 +14,9 @@ import java.util.regex.Pattern;
  *
  * <p>{@code 03/04/2026} is March 4 in the US and 3 April almost everywhere else, and one row can't
  * say which. The file usually can: a statement keeps to one order, so a single {@code 25/12/2026} in it
- * settles every other row. {@link #forFile} looks for one. With nothing to go on, it's month first --
- * except with dots ({@code 3.4.2026}), which only day-first countries write.
+ * settles every other row. {@link #forFile} looks for one. A file without one -- a statement for the
+ * first twelve days of a month -- goes by the currency of the account it's for; with dots
+ * ({@code 3.4.2026}), which only day-first countries write, it's day first whatever the currency.
  *
  * <p>A date that doesn't exist (month 25, February 30) is never returned. One stored that way has no
  * month as far as SQLite is concerned, and breaks everything that works in months.
@@ -42,15 +44,21 @@ final class StatementDates {
     private static final List<String> MONTHS = List.of("january", "february", "march", "april", "may", "june",
             "july", "august", "september", "october", "november", "december");
 
+    /** The money of the few countries that write March 4 as 3/4. Everywhere else that's 3 April. */
+    private static final Set<String> MONTH_FIRST_CURRENCIES = Set.of("USD", "CAD", "PHP");
+
     /** Null when the file doesn't show it (or contradicts itself). */
     private final Boolean dayFirst;
+    /** What it is then. */
+    private final boolean dayFirstByDefault;
 
-    private StatementDates(Boolean dayFirst) {
+    private StatementDates(Boolean dayFirst, boolean dayFirstByDefault) {
         this.dayFirst = dayFirst;
+        this.dayFirstByDefault = dayFirstByDefault;
     }
 
-    /** Works out the order from every date in the file. */
-    static StatementDates forFile(Collection<String> dates) {
+    /** Works out the order from every date in the file, or failing that from the account's currency. */
+    static StatementDates forFile(Collection<String> dates, String currency) {
         boolean anyDayFirst = false;
         boolean anyMonthFirst = false;
         for (String raw : dates) {
@@ -61,7 +69,8 @@ final class StatementDates {
             if (first > 12 && second <= 12) anyDayFirst = true;
             if (second > 12 && first <= 12) anyMonthFirst = true;
         }
-        return new StatementDates(anyDayFirst == anyMonthFirst ? null : anyDayFirst);
+        return new StatementDates(anyDayFirst == anyMonthFirst ? null : anyDayFirst,
+                !MONTH_FIRST_CURRENCIES.contains(currency));
     }
 
     /** The date as {@code YYYY-MM-DD}, or null when there isn't a real one to read. */
@@ -76,7 +85,7 @@ final class StatementDates {
 
         m = NUMERIC.matcher(s);
         if (m.matches()) {
-            boolean dayComesFirst = dayFirst != null ? dayFirst : m.group(2).equals(".");
+            boolean dayComesFirst = dayFirst != null ? dayFirst : dayFirstByDefault || m.group(2).equals(".");
             return dayComesFirst
                     ? date(m.group(4), m.group(3), m.group(1))
                     : date(m.group(4), m.group(1), m.group(3));

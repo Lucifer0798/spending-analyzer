@@ -388,7 +388,7 @@ public class OwedService {
     /** What follows a name at the start of a note: "Sam and Jo", "Sam, Jo", "Sam/Jo", "Sam owes", "Sam's share". */
     private static final Pattern AFTER_A_LEADING_NAME = Pattern.compile("^(\\s*[,&+/]|\\s+(and|owes?|paid|pays)\\b|'s\\b)");
     /** Someone's part, written after their name: "Sam $20", "Sam: half", "Sam (50%)", "Sam the rest". */
-    private static final Pattern PART = Pattern.compile("^\\s*[:(-]?\\s*"
+    private static final Pattern PART = Pattern.compile("^\\s*(?:[:(-]\\s*)?"
             + "(\\p{Sc}?\\d[\\d.,/]*|(an? |one )?(half|third|quarter)\\b|(the )?rest\\b|(his|her|their) (half|share|part)\\b)");
 
     private static boolean nameLike(String word) {

@@ -86,8 +86,10 @@ public class MerchantImportService {
         List<ImportedRule> rules = new ArrayList<>();
         List<String> errors = new ArrayList<>();
         Set<String> seenBands = new HashSet<>();
+        String text = StatementText.decode(input.readAllBytes());
+        long line = 1;
 
-        try (CSVParser parser = format.parse(new StringReader(StatementText.decode(input.readAllBytes())))) {
+        try (CSVParser parser = format.parse(new StringReader(text))) {
 
             // The export writes a byte-order mark for Excel's sake; it arrives glued to the first
             // header name, so match headers with it stripped or a round trip would fail on its own file.
@@ -103,7 +105,7 @@ public class MerchantImportService {
 
             for (CSVRecord record : parser) {
                 // +1 for the header row, so the number matches what a spreadsheet shows.
-                long line = record.getRecordNumber() + 1;
+                line = record.getRecordNumber() + 1;
                 String key = value(record, headerByName, "merchant_key").toUpperCase(Locale.ROOT);
                 String rawCategory = value(record, headerByName, "category");
                 String rawMin = value(record, headerByName, "min_amount");
@@ -146,8 +148,12 @@ public class MerchantImportService {
                     rules.add(new ImportedRule(key, category, min, max, source));
                 }
             }
-        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException e) {
-            // Commons CSV's ways of saying the file isn't CSV it can read (a quote never closed, etc.).
+        } catch (IOException | UncheckedIOException e) {
+            // Read from memory, so this is never the disk or the network: only a quote can do it.
+            throw new ImportException(List.of("Couldn't read the file as CSV: just after line " + line
+                    + " there's a quotation mark (\") that's never closed, or has more text after it."));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // Commons CSV's way of saying the header can't be used: a name twice, or a blank one.
             throw new ImportException(List.of("Couldn't read the file as CSV: " + e.getMessage()));
         }
 

@@ -20,7 +20,7 @@ class FileParsingServiceTest {
     private final FileParsingService service = new FileParsingService();
 
     private FileParsingService.ParsedFile read(byte[] csv) throws IOException {
-        return service.readCsv(new ByteArrayInputStream(csv), FileParsingService.ColumnMapping.AUTO);
+        return service.readCsv(new ByteArrayInputStream(csv), FileParsingService.ColumnMapping.AUTO, "USD");
     }
 
     private List<ParsedTransaction> parse(String csv) throws IOException {

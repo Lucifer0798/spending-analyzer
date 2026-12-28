@@ -14,9 +14,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Reading a statement's dates: every common way of writing one, and never a date that doesn't exist. */
 class StatementDatesTest {
 
-    /** A date in a file that says nothing about its order. */
+    /** A date in a file that says nothing about its order, for an account in dollars. */
     private static String read(String date) {
-        return StatementDates.forFile(List.of(date)).parse(date);
+        return read(date, "USD");
+    }
+
+    private static String read(String date, String currency) {
+        return StatementDates.forFile(List.of(date), currency).parse(date);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -58,7 +62,7 @@ class StatementDatesTest {
     @Test
     @DisplayName("one date that can only be day first settles the order of every other in the file")
     void dayFirstFile() {
-        var dates = StatementDates.forFile(List.of("03/12/2026", "25/12/2026", "04-12-2026"));
+        var dates = StatementDates.forFile(List.of("03/12/2026", "25/12/2026", "04-12-2026"), "USD");
 
         assertThat(dates.parse("03/12/2026")).isEqualTo("2026-12-03");
         assertThat(dates.parse("25/12/2026")).isEqualTo("2026-12-25");
@@ -68,18 +72,26 @@ class StatementDatesTest {
     @Test
     @DisplayName("month first is settled the same way, even for dates written with dots")
     void monthFirstFile() {
-        var dates = StatementDates.forFile(List.of("03.12.2026", "12.25.2026"));
+        var dates = StatementDates.forFile(List.of("03.12.2026", "12.25.2026"), "EUR");
 
         assertThat(dates.parse("03.12.2026")).isEqualTo("2026-03-12");
         assertThat(dates.parse("12.25.2026")).isEqualTo("2026-12-25");
     }
 
     @Test
-    @DisplayName("with nothing to go on, slashes are month first; a file that says both is read the same way")
-    void undecidedFileIsMonthFirst() {
-        assertThat(read("03/12/2026")).isEqualTo("2026-03-12");
+    @DisplayName("a file that doesn't show its order goes by the account's currency, as does one that says both")
+    void undecidedFileGoesByCurrency() {
+        for (String monthFirst : List.of("USD", "CAD", "PHP")) {
+            assertThat(read("03/12/2026", monthFirst)).as(monthFirst).isEqualTo("2026-03-12");
+        }
+        for (String dayFirst : List.of("INR", "EUR", "GBP", "AUD")) {
+            assertThat(read("03/12/2026", dayFirst)).as(dayFirst).isEqualTo("2026-12-03");
+        }
+        // Dots are day first whatever the currency; a year in front leaves nothing to decide.
+        assertThat(read("03.12.2026", "USD")).isEqualTo("2026-12-03");
+        assertThat(read("2026/03/12", "INR")).isEqualTo("2026-03-12");
 
-        var contradictory = StatementDates.forFile(List.of("25/12/2026", "12/25/2026", "03/12/2026"));
+        var contradictory = StatementDates.forFile(List.of("25/12/2026", "12/25/2026", "03/12/2026"), "USD");
         assertThat(contradictory.parse("03/12/2026")).isEqualTo("2026-03-12");
         assertThat(contradictory.parse("12/25/2026")).isEqualTo("2026-12-25");
         assertThat(contradictory.parse("25/12/2026")).isNull();

@@ -26,6 +26,7 @@ export function rangeForPreset(preset: PresetId, anchorDate: string): DateRangeV
   const monthsBack = (months: number): DateRangeValue => ({
     from: isoDate(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() - months + 1, 1))),
     to: anchorDate,
+    preset,
   });
 
   switch (preset) {
@@ -36,20 +37,24 @@ export function rangeForPreset(preset: PresetId, anchorDate: string): DateRangeV
     case "12m":
       return monthsBack(12);
     case "year":
-      return { from: `${anchor.getUTCFullYear()}-01-01`, to: anchorDate };
+      return { from: `${anchor.getUTCFullYear()}-01-01`, to: anchorDate, preset };
     default:
       return ALL_TIME;
   }
 }
 
-/** The preset `value` is, counted back from `anchorDate`; "custom" when the dates aren't any of them. */
+/**
+ * The preset `value` is, counted back from `anchorDate`; "custom" when the dates aren't any of them. Two
+ * can be the same dates -- in December, "This year" is also the last 12 months -- so the one that was
+ * picked goes first.
+ */
 export function presetFor(value: DateRangeValue, anchorDate: string): PresetId {
-  const match = PRESETS.find((p) => {
-    if (p.id === "custom") return false;
-    const range = rangeForPreset(p.id, anchorDate);
+  const isIt = (preset: PresetId) => {
+    const range = rangeForPreset(preset, anchorDate);
     return range.from === value.from && range.to === value.to;
-  });
-  return match?.id ?? "custom";
+  };
+  if (value.preset && isIt(value.preset)) return value.preset;
+  return PRESETS.find((p) => p.id !== "custom" && isIt(p.id))?.id ?? "custom";
 }
 
 /**

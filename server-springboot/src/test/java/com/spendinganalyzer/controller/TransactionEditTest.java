@@ -323,6 +323,12 @@ class TransactionEditTest {
         assertThat(((ErrorResponse) refused.getBody()).error()).contains("30.00");
         assertThat(reload().amount()).isEqualTo(42.00);
 
+        // A row left like that before this was checked can still have the rest of it edited.
+        transactions.updateSplit(transactionId, 60.0, "Sam");
+        assertThat(controller.update(transactionId, body("category", "Groceries")).getStatusCode().value()).isEqualTo(200);
+        assertThat(controller.update(transactionId, body("description", "RENAMED", "note", "ok")).getStatusCode().value()).isEqualTo(200);
+        transactions.updateSplit(transactionId, 30.0, "Sam");
+
         // Changing both at once is fine, as is clearing the split along with it.
         assertThat(controller.update(transactionId, body("amount", 20.0, "split_share", 10.0)).getStatusCode().value()).isEqualTo(200);
         assertThat(reload().splitNote()).isEqualTo("Sam");

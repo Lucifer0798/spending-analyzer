@@ -1,11 +1,13 @@
 package com.spendinganalyzer.controller;
 
 import com.spendinganalyzer.dto.ColumnDetectionResult;
+import com.spendinganalyzer.dto.DateRange;
 import com.spendinganalyzer.dto.ErrorResponse;
 import com.spendinganalyzer.dto.UploadResponse;
 import com.spendinganalyzer.model.Account;
 import com.spendinganalyzer.repository.AccountRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +17,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,7 +71,7 @@ class UploadControllerTest {
         assertThat(result.dateColumn()).isNull();
 
         // Nothing was written -- a 422 is a request for more information, not a partial import.
-        assertThat(transactions.find(null, null, null, com.spendinganalyzer.dto.DateRange.ALL, 10, 0)).isEmpty();
+        assertThat(transactions.find(null, null, null, DateRange.ALL, 10, 0)).isEmpty();
     }
 
     @Test
@@ -84,7 +87,7 @@ class UploadControllerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(((UploadResponse) response.getBody()).inserted()).isEqualTo(1);
-        assertThat(transactions.find(null, null, null, com.spendinganalyzer.dto.DateRange.ALL, 10, 0))
+        assertThat(transactions.find(null, null, null, DateRange.ALL, 10, 0))
                 .extracting("description").containsExactly("TIENDA");
     }
 
@@ -121,6 +124,35 @@ class UploadControllerTest {
                 """), Account.DEFAULT_ID, true, null, null, null, null, null, null);
         assertThat(all.getStatusCode().value()).isEqualTo(400);
         assertThat(((ErrorResponse) all.getBody()).error()).contains("None of the file's 1 row could be read");
+    }
+
+    @Test
+    @DisplayName("dates that could be read either way go by the account's currency")
+    void ambiguousDatesGoByTheAccountsCurrency() throws Exception {
+        long rupees = accounts.create("HDFC", Account.TYPES.get(0), "INR").id();
+        String statement = "Date,Description,Amount\n03/12/2026,COFFEE SHOP,-4.50\n";
+
+        controller.upload(csv(statement), Account.DEFAULT_ID, true, null, null, null, null, null, null);
+        controller.upload(csv(statement), rupees, true, null, null, null, null, null, null);
+        controller.upload(excel("Date", "Description", "Amount", "04/12/2026", "LUNCH", "-9.00"), rupees, true, null, null, null, null, null, null);
+
+        assertThat(transactions.find(null, null, Account.DEFAULT_ID, DateRange.ALL, 10, 0)).extracting("date").containsExactly("2026-03-12");
+        assertThat(transactions.find(null, null, rupees, DateRange.ALL, 10, 0)).extracting("date")
+                .containsExactlyInAnyOrder("2026-12-03", "2026-12-04");
+    }
+
+    /** A workbook of one header row and one row of text under it. */
+    private static MockMultipartFile excel(String... cells) throws Exception {
+        try (var workbook = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet();
+            int width = cells.length / 2;
+            for (int i = 0; i < cells.length; i++) {
+                var row = sheet.getRow(i / width) != null ? sheet.getRow(i / width) : sheet.createRow(i / width);
+                row.createCell(i % width).setCellValue(cells[i]);
+            }
+            workbook.write(out);
+            return new MockMultipartFile("file", "statement.xlsx", null, out.toByteArray());
+        }
     }
 
     @Test

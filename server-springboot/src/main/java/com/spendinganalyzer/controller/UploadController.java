@@ -99,9 +99,10 @@ public class UploadController {
 
         try {
             if (name.endsWith(".csv") || name.endsWith(".xlsx") || name.endsWith(".xls")) {
+                String currency = account.get().currency();
                 FileParsingService.ParsedFile read = name.endsWith(".csv")
-                        ? fileParsingService.readCsv(file.getInputStream(), columnMapping)
-                        : fileParsingService.readExcel(file.getInputStream(), columnMapping);
+                        ? fileParsingService.readCsv(file.getInputStream(), columnMapping, currency)
+                        : fileParsingService.readExcel(file.getInputStream(), columnMapping, currency);
                 parsed = read.transactions();
                 unreadable = read.unreadable();
             } else if (OFX_EXTENSIONS.stream().anyMatch(name::endsWith)) {

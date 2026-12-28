@@ -197,10 +197,17 @@ class MerchantImportServiceTest {
     }
 
     @Test
-    @DisplayName("a quotation mark that's never closed is refused as a broken file, not a server error")
+    @DisplayName("a quotation mark that's never closed is refused in plain words, not as a server error -- in the header too")
     void refusesUnclosedQuotationMark() {
-        assertThatThrownBy(() -> parse("merchant_key,category\nNETFLIX,\"Subscriptions\nSPOTIFY,Subscriptions\n"))
-                .isInstanceOf(MerchantImportService.ImportException.class);
+        for (String broken : List.of(
+                "merchant_key,category\nGYM,Healthcare\nNETFLIX,\"Subscriptions\nSPOTIFY,Subscriptions\n",
+                "merchant_key,category\nGYM,Healthcare\nNETFLIX,\"Sub\"scriptions\n",
+                "merchant_key,\"category\nGYM,Healthcare\n")) {
+            assertThatThrownBy(() -> parse(broken))
+                    .isInstanceOf(MerchantImportService.ImportException.class)
+                    .hasMessage("Couldn't read the file as CSV: just after line " + (broken.contains("NETFLIX") ? 2 : 1)
+                            + " there's a quotation mark (\") that's never closed, or has more text after it.");
+        }
     }
 
     @Test

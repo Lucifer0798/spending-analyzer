@@ -1,3 +1,5 @@
+import type { PresetId } from "./datePresets";
+
 export interface Transaction {
   id: number;
   date: string;
@@ -80,6 +82,8 @@ export interface CategoryDetail {
 export interface DateRangeValue {
   from: string | null;
   to: string | null;
+  /** The preset these dates came from; left out for dates picked by hand. */
+  preset?: PresetId;
 }
 
 export const ALL_TIME: DateRangeValue = { from: null, to: null };

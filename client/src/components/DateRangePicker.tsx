@@ -54,7 +54,7 @@ export function DateRangePicker({ value, bounds, onChange }: Props) {
             value={value.from ?? ""}
             min={bounds?.earliest ?? undefined}
             max={bounds?.latest ?? undefined}
-            onChange={(e) => onChange({ ...value, from: e.target.value || null })}
+            onChange={(e) => onChange({ from: e.target.value || null, to: value.to })}
             className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900"
           />
           <span className="text-xs text-slate-500">to</span>
@@ -63,7 +63,7 @@ export function DateRangePicker({ value, bounds, onChange }: Props) {
             value={value.to ?? ""}
             min={value.from ?? bounds?.earliest ?? undefined}
             max={bounds?.latest ?? undefined}
-            onChange={(e) => onChange({ ...value, to: e.target.value || null })}
+            onChange={(e) => onChange({ from: value.from, to: e.target.value || null })}
             className="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm dark:border-slate-700 dark:bg-slate-900"
           />
         </span>

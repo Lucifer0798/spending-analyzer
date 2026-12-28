@@ -137,10 +137,11 @@ public class FileParsingService {
     }
 
     public List<ParsedTransaction> parseCsv(InputStream input, ColumnMapping mapping) throws IOException {
-        return readCsv(input, mapping).transactions();
+        return readCsv(input, mapping, "USD").transactions();
     }
 
-    public ParsedFile readCsv(InputStream input, ColumnMapping mapping) throws IOException {
+    /** @param currency of the account the file is for, which can settle the order its dates are in */
+    public ParsedFile readCsv(InputStream input, ColumnMapping mapping, String currency) throws IOException {
         List<Line> rows = new ArrayList<>();
         String text = StatementText.decode(input.readAllBytes());
         // As lenient as Excel where nothing is lost by it: a blank header (from a trailing comma) is a
@@ -180,7 +181,7 @@ public class FileParsingService {
                     + " that's never closed, so the rest of the file can't be read. Fix that and import it again.");
         }
 
-        return toTransactions(rows, mapping);
+        return toTransactions(rows, mapping, currency);
     }
 
     public List<ParsedTransaction> parseExcel(InputStream input) throws IOException {
@@ -188,10 +189,11 @@ public class FileParsingService {
     }
 
     public List<ParsedTransaction> parseExcel(InputStream input, ColumnMapping mapping) throws IOException {
-        return readExcel(input, mapping).transactions();
+        return readExcel(input, mapping, "USD").transactions();
     }
 
-    public ParsedFile readExcel(InputStream input, ColumnMapping mapping) throws IOException {
+    /** @param currency as for {@link #readCsv} */
+    public ParsedFile readExcel(InputStream input, ColumnMapping mapping, String currency) throws IOException {
         List<Line> rows = new ArrayList<>();
 
         try (Workbook workbook = open(input)) {
@@ -231,7 +233,7 @@ public class FileParsingService {
             }
         }
 
-        return toTransactions(rows, mapping);
+        return toTransactions(rows, mapping, currency);
     }
 
     private static Workbook open(InputStream input) {
@@ -279,7 +281,7 @@ public class FileParsingService {
         return BigDecimal.valueOf(cell.getNumericCellValue()).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros();
     }
 
-    private ParsedFile toTransactions(List<Line> rows, ColumnMapping mapping) {
+    private ParsedFile toTransactions(List<Line> rows, ColumnMapping mapping, String currency) {
         if (rows.isEmpty()) return ParsedFile.EMPTY;
 
         List<String> headers = new ArrayList<>(rows.get(0).text().keySet());
@@ -301,7 +303,7 @@ public class FileParsingService {
 
         // Both are read against the whole file: one row can't say whether 03/04 is March or April, or
         // whether an amount with no sign is money in or out, but the rows around it often can.
-        StatementDates dates = StatementDates.forFile(rows.stream().map(r -> r.text(dateCol)).toList());
+        StatementDates dates = StatementDates.forFile(rows.stream().map(r -> r.text(dateCol)).toList(), currency);
         StatementAmounts amounts = amountCol == null ? StatementAmounts.ALONE
                 : StatementAmounts.forFile(rows.stream().map(r -> r.text(amountCol)).toList());
 
