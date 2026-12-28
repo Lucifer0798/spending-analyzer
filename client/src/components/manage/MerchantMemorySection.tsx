@@ -1,10 +1,20 @@
 import { useState } from "react";
 import { ApiError, exportUrl, forgetAllMerchants, forgetMerchant, importMerchants, saveMerchantRule } from "../../api";
-import type { CategoryDetail, MerchantImportMode, MerchantsResponse } from "../../types";
-import { currency } from "../../format";
+import type { CategoryDetail, MerchantImportMode, MerchantMemory, MerchantsResponse } from "../../types";
+import { currencyPrecise } from "../../format";
 import { ExportLink } from "../ExportLink";
 import { changeIdOf } from "../../undo";
 import type { Banner, Run } from "./types";
+
+/** The server's "no upper limit" (MerchantCategory.UNBOUNDED). */
+const UNBOUNDED = 1_000_000_000_000;
+
+/** "$20.00 or more", "under $9.99", "$5.00 to under $9.99" -- the top of a band isn't part of it. */
+function bandLabel(m: MerchantMemory) {
+  if (m.max_amount >= UNBOUNDED) return `${currencyPrecise(m.min_amount)} or more`;
+  if (m.min_amount <= 0) return `under ${currencyPrecise(m.max_amount)}`;
+  return `${currencyPrecise(m.min_amount)} to under ${currencyPrecise(m.max_amount)}`;
+}
 
 export function MerchantMemorySection({
   memory,
@@ -167,7 +177,7 @@ export function MerchantMemorySection({
                         {/* A band is the whole reason one merchant can appear more than once. */}
                         {!m.is_catch_all && (
                           <span className="ml-1 text-indigo-600 dark:text-indigo-400">
-                            when {currency(m.min_amount)}–{currency(m.max_amount)}
+                            when {bandLabel(m)}
                           </span>
                         )}
                         {m.hit_count > 0 && ` · reused ${m.hit_count}×`}

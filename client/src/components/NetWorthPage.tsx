@@ -183,8 +183,13 @@ function NetWorthTargetCard({
 
   const clear = async () => {
     if (!confirm("Clear this target?")) return;
-    await clearNetWorthTarget();
-    onChanged();
+    setError(null);
+    try {
+      await clearNetWorthTarget();
+      onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't clear the target.");
+    }
   };
 
   if (!target && !editing) {
@@ -263,23 +268,28 @@ function NetWorthTargetCard({
 function BalanceHistory({
   accountId,
   currencyCode,
+  refreshKey,
   onChanged,
 }: {
   accountId: number;
   currencyCode: string;
+  /** Changes whenever the page's figures were reloaded, so a balance just logged shows here as well. */
+  refreshKey: unknown;
   onChanged: () => void;
 }) {
   const [history, setHistory] = useState<AccountBalance[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAccountBalances(accountId).then(setHistory).catch(() => setHistory([]));
-  }, [accountId]);
+  }, [accountId, refreshKey]);
 
   if (!history) return <p className="mt-2 text-xs text-slate-500">Loading…</p>;
   if (history.length === 0) return <p className="mt-2 text-xs text-slate-500">Nothing logged yet.</p>;
 
   return (
     <ul className="mt-2 space-y-1">
+      {error && <li className="text-xs text-red-600 dark:text-red-400">{error}</li>}
       {history.map((b) => (
         <li key={b.id} className="flex items-center justify-between gap-2 text-xs">
           <span className="text-slate-600 dark:text-slate-400">{dayMonthYear(b.date)}</span>
@@ -287,10 +297,13 @@ function BalanceHistory({
             <span className="text-slate-800 dark:text-slate-200">{currency(b.balance, 0, currencyCode)}</span>
             <button
               onClick={() =>
-                deleteAccountBalance(accountId, b.id).then(() => {
-                  setHistory((h) => h?.filter((x) => x.id !== b.id) ?? null);
-                  onChanged();
-                })
+                deleteAccountBalance(accountId, b.id)
+                  .then(() => {
+                    setError(null);
+                    setHistory((h) => h?.filter((x) => x.id !== b.id) ?? null);
+                    onChanged();
+                  })
+                  .catch((e) => setError(e instanceof Error ? e.message : "Couldn't remove that entry."))
               }
               className="text-slate-400 hover:text-red-600"
               title="Remove this entry"
@@ -412,7 +425,12 @@ function AccountBalanceCard({
       )}
 
       {showHistory && (
-        <BalanceHistory accountId={account.id} currencyCode={account.currency} onChanged={onChanged} />
+        <BalanceHistory
+          accountId={account.id}
+          currencyCode={account.currency}
+          refreshKey={netWorthAccount}
+          onChanged={onChanged}
+        />
       )}
     </div>
   );
@@ -451,7 +469,26 @@ export function NetWorthPage({ showCashFlow = false }: { showCashFlow?: boolean 
   useEffect(load, []);
 
   if (!netWorth) {
-    return <div className="px-4 py-10 text-center text-sm text-slate-500">Loading…</div>;
+    return (
+      <div className="px-4 py-10 text-center text-sm text-slate-500">
+        {error ? (
+          <>
+            <p>Couldn't load your net worth: {error}</p>
+            <button
+              onClick={() => {
+                setError(null);
+                load();
+              }}
+              className="mt-3 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            >
+              Try again
+            </button>
+          </>
+        ) : (
+          "Loading…"
+        )}
+      </div>
+    );
   }
 
   const mixedCurrencies = netWorth.currency === null;

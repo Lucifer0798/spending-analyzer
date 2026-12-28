@@ -24,7 +24,18 @@ function ago(at: string) {
  * what's set up on this page (categories, budgets, keyword rules, merchant memory and names) -- with
  * Undo. Undo never overwrites anything changed again since; it says how many it left.
  */
-export function HistorySection({ run, banner, refreshKey }: { run: Run; banner: Banner; refreshKey: unknown }) {
+export function HistorySection({
+  run,
+  banner,
+  refreshKey,
+  onUndone,
+}: {
+  run: Run;
+  banner: Banner;
+  refreshKey: unknown;
+  /** Called with the entry's id once it's undone. */
+  onUndone: (id: number) => void;
+}) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState<number | null>(null);
@@ -42,7 +53,10 @@ export function HistorySection({ run, banner, refreshKey }: { run: Run; banner: 
     setBusy(e.id);
     // Only once the undo went through -- on failure `run` has already put the error in the banner.
     const result = await run(() => undoChange(e.id));
-    if (result) banner.setNotice(describeUndo(result));
+    if (result) {
+      banner.setNotice(describeUndo(result));
+      onUndone(e.id);
+    }
     setBusy(null);
     load();
   };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { exportUrl, fetchCategories, fetchTags, fetchTransactions } from "../api";
 import type { DateRangeValue, FilterPreset, Tag, TransactionWithTags } from "../types";
 import { ExportLink } from "./ExportLink";
@@ -63,7 +63,9 @@ export function TransactionsTable({
   const [colorByCategory, setColorByCategory] = useState<Record<string, string>>({});
   const [tags, setTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(true);
+  // What went wrong with something done here; `loadError` is the list itself, and goes once it loads.
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [tagDrafts, setTagDrafts] = useState<Record<number, string>>({});
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -73,14 +75,16 @@ export function TransactionsTable({
   const offerUndo = (id: number | null, text: string) => setLastChange(id === null ? null : { id, text });
 
   useEffect(() => {
-    fetchCategories().then((r) => {
-      setCategories(r.categories);
-      const colors: Record<string, string> = {};
-      for (const c of r.detailed) {
-        if (c.color) colors[c.name] = c.color;
-      }
-      setColorByCategory(colors);
-    });
+    fetchCategories()
+      .then((r) => {
+        setCategories(r.categories);
+        const colors: Record<string, string> = {};
+        for (const c of r.detailed) {
+          if (c.color) colors[c.name] = c.color;
+        }
+        setColorByCategory(colors);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load the categories."));
   }, []);
 
   const applyPreset = (preset: FilterPreset) => {
@@ -117,7 +121,12 @@ export function TransactionsTable({
     setPage(0);
   }
 
+  // Counts the requests for the list, so that only the newest one's answer is shown: a slow search
+  // for "am" can come back after the one for "amazon".
+  const newestLoad = useRef(0);
+
   const load = () => {
+    const thisLoad = ++newestLoad.current;
     // load() is this effect's whole body (see useEffect(load, ...) below); marking loading
     // before an API fetch is synchronizing with an external system, not adjusting state
     // derived from a prop.
@@ -134,11 +143,24 @@ export function TransactionsTable({
       offset: page * PAGE_SIZE,
     })
       .then((r) => {
-        setTransactions(r.transactions);
+        if (thisLoad !== newestLoad.current) return;
+        setLoadError(null);
         setTotal(r.total);
+        // Everything on the last page can go -- deleted, or no longer in the filter. The last page is
+        // an earlier one then, and turning to it loads again.
+        const lastPage = Math.max(0, Math.ceil(r.total / PAGE_SIZE) - 1);
+        if (r.transactions.length === 0 && page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        setTransactions(r.transactions);
+        setLoading(false);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load transactions."))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (thisLoad !== newestLoad.current) return;
+        setLoadError(e instanceof Error ? e.message : "Failed to load transactions.");
+        setLoading(false);
+      });
   };
 
   useEffect(load, [page, categoryFilter, tagFilter, searchFilter, accountId, range]);
@@ -249,9 +271,9 @@ export function TransactionsTable({
         setError={setError}
       />
 
-      {error && (
+      {(error ?? loadError) && (
         <div className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
-          {error}
+          {error ?? loadError}
         </div>
       )}
 

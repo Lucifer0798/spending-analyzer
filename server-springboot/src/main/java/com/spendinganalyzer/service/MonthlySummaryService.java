@@ -125,7 +125,7 @@ public class MonthlySummaryService {
             else if (p.status() == ChallengeService.Status.BROKEN) broken++;
         }
 
-        DateRange onRecord = stats.availableRange(accountId);
+        DateRange onRecord = stats.recordRange(accountId);
         String newest = onRecord.to() != null && onRecord.to().compareTo(month.atEndOfMonth().toString()) < 0
                 ? onRecord.to() : null;
         String starts = onRecord.from() != null

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -220,6 +220,9 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why there's no summary to show; the reload count is what "Try again" changes.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
   // Category -> group name, only for categories that actually have one set. Categories don't
   // depend on the account or date filter, so this loads once rather than alongside the summary.
   const [groupByCategory, setGroupByCategory] = useState<Record<string, string>>({});
@@ -228,16 +231,18 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
   const [colorByCategory, setColorByCategory] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    fetchCategories().then((r) => {
-      const groups: Record<string, string> = {};
-      const colors: Record<string, string> = {};
-      for (const c of r.detailed) {
-        if (c.group_name) groups[c.name] = c.group_name;
-        if (c.color) colors[c.name] = c.color;
-      }
-      setGroupByCategory(groups);
-      setColorByCategory(colors);
-    });
+    fetchCategories()
+      .then((r) => {
+        const groups: Record<string, string> = {};
+        const colors: Record<string, string> = {};
+        for (const c of r.detailed) {
+          if (c.group_name) groups[c.name] = c.group_name;
+          if (c.color) colors[c.name] = c.color;
+        }
+        setGroupByCategory(groups);
+        setColorByCategory(colors);
+      })
+      .catch(() => {}); // Only groups and colors: the charts do without.
   }, []);
 
   useEffect(() => {
@@ -245,8 +250,19 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
     // system, not a value that could instead be derived during render.
     // oxlint-disable-next-line react/set-state-in-effect
     setSummary(null);
-    fetchSummary(accountId, range).then(setSummary);
-  }, [accountId, range]);
+    setLoadError(null);
+    // An answer for the filters before these can still be on its way, and land after this one's.
+    let current = true;
+    fetchSummary(accountId, range)
+      .then((s) => current && setSummary(s))
+      .catch((e) => current && setLoadError(e instanceof Error ? e.message : "The server didn't answer."));
+    return () => {
+      current = false;
+    };
+  }, [accountId, range, reloads]);
+
+  // Which account is on screen, for a forecast that arrives after switching to another.
+  const shownAccount = useRef(accountId);
 
   useEffect(() => {
     // The forecast is cached per account, so switching accounts can show a stale one from the
@@ -255,10 +271,15 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
     // oxlint-disable-next-line react/set-state-in-effect
     setPredictions(null);
     setGeneratedAt(null);
-    fetchPredictions(accountId).then((r) => {
-      setPredictions(r.predictions);
-      setGeneratedAt(r.generatedAt);
-    });
+    setError(null);
+    shownAccount.current = accountId;
+    fetchPredictions(accountId)
+      .then((r) => {
+        if (shownAccount.current !== accountId) return;
+        setPredictions(r.predictions);
+        setGeneratedAt(r.generatedAt);
+      })
+      .catch(() => {}); // Reads as "not generated yet", with the button to do it.
   }, [accountId]);
 
   const handleRefresh = async () => {
@@ -266,14 +287,30 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
     setError(null);
     try {
       const r = await refreshPredictions(accountId);
+      if (shownAccount.current !== accountId) return;
       setPredictions(r.predictions);
       setGeneratedAt(r.generatedAt);
     } catch (err) {
+      if (shownAccount.current !== accountId) return;
       setError(err instanceof Error ? err.message : "Failed to generate predictions.");
     } finally {
       setRefreshing(false);
     }
   };
+
+  if (!summary && loadError) {
+    return (
+      <div className="px-4 py-10 text-center text-sm text-slate-500">
+        <p>Couldn't load the dashboard: {loadError}</p>
+        <button
+          onClick={() => setReloads((n) => n + 1)}
+          className="mt-3 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (!summary) {
     return <div className="px-4 py-10 text-center text-sm text-slate-500">Loading dashboard…</div>;
@@ -336,6 +373,11 @@ export function Dashboard({ accountId, range, onOpenMerchant, onOpenDay, onOpenC
             </div>
           );
         })}
+
+        {/* These are about whatever they're about, not the accounts selected -- and the header's
+            alerts open them, so they have to be here too. */}
+        <OwedCard focus={showOwed} />
+        <ChallengesCard accountId={accountId} focus={showChallenges} />
       </div>
     );
   }

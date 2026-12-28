@@ -84,6 +84,17 @@ class ChallengeServiceTest {
     }
 
     @Test
+    @DisplayName("how far the record goes counts a paycheck too -- a no-spend stretch has no purchase to show it")
+    void dataThroughCountsIncome() {
+        spend("2026-10-05", "CORNER CAFE", 4.5, "Dining & Coffee");
+        assertThat(challenge(null, 0, "2026-10-08", "2026-10-21").dataThrough()).isEqualTo("2026-10-05");
+
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-10-13", "PAYROLL", 3000, "credit", "Income")),
+                "challenge-test", Account.DEFAULT_ID);
+        assertThat(challenge(null, 0, "2026-10-08", "2026-10-21").dataThrough()).isEqualTo("2026-10-13");
+    }
+
+    @Test
     @DisplayName("any spend breaks a no-spend challenge; the streak counts the clear days since")
     void noSpendBroken() {
         spend("2026-10-11", "CORNER CAFE", 4.5, "Dining & Coffee");

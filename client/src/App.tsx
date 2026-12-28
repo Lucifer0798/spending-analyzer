@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useState } from "react";
+import { lazy, useCallback, useEffect, useRef, useState } from "react";
 import { UploadPage } from "./components/UploadPage";
 import { PageBoundary } from "./components/PageBoundary";
 import { DateRangePicker } from "./components/DateRangePicker";
@@ -34,7 +34,8 @@ import type {
   FreshnessResponse,
 } from "./types";
 import { ALL_TIME } from "./types";
-import { dayMonth } from "./dates";
+import { dayMonth, todayIso } from "./dates";
+import { followAnchor } from "./datePresets";
 import { currency } from "./format";
 
 // Every page but Upload (the first one shown) is its own download, fetched when it's first opened
@@ -106,6 +107,7 @@ const TABS: { id: Tab; label: string }[] = [
 
 function App() {
   const [tab, setTab] = useState<Tab>("upload");
+  /** Archived ones too: a saved filter can be for one, and the account filter has to say so. */
   const [accounts, setAccounts] = useState<Account[]>([]);
   // null means "all accounts" — the filter is omitted from requests entirely.
   const [accountId, setAccountId] = useState<number | null>(null);
@@ -161,7 +163,14 @@ function App() {
 
   const loadAccounts = useCallback(() => {
     if (!signedIn) return;
-    fetchAccounts().then((r) => setAccounts(r.accounts)).catch(() => setAccounts([]));
+    fetchAccounts(true)
+      .then((r) => {
+        setAccounts(r.accounts);
+        // Deleted, or not in the backup just restored: a filter on it would show nothing, while the
+        // menu -- which can't offer it any more -- reads "All accounts".
+        setAccountId((id) => (id !== null && !r.accounts.some((a) => a.id === id) ? null : id));
+      })
+      .catch(() => setAccounts([]));
   }, [signedIn]);
 
   // Once signed in and the first page is up, fetch the other pages' code while the browser is idle:
@@ -183,11 +192,27 @@ function App() {
     loadAccounts();
   }, [loadAccounts]);
 
-  // Bounds anchor the date presets, and shift when the account filter changes.
+  // Bounds anchor the date presets, and shift when the account filter changes -- or when a page
+  // imports, deletes or edits transactions, so they're read again on every tab change, like the
+  // alerts below. The preset picked shifts with them.
+  const anchor = useRef(todayIso());
   useEffect(() => {
     if (!signedIn) return;
-    fetchDateBounds(accountId).then(setBounds).catch(() => setBounds(null));
-  }, [accountId, refreshKey, signedIn]);
+    let current = true;
+    fetchDateBounds(accountId)
+      .then((b) => {
+        if (!current) return;
+        const before = anchor.current;
+        const now = b.latest ?? todayIso();
+        anchor.current = now;
+        setBounds(b);
+        setRange((r) => followAnchor(r, before, now));
+      })
+      .catch(() => {}); // The bounds there were still anchor the presets.
+    return () => {
+      current = false;
+    };
+  }, [accountId, refreshKey, signedIn, tab]);
 
   // Drives the header's over-budget alert, so a blown budget is visible from any tab rather
   // than only when the Dashboard happens to be open. No month is passed — same as the newest-
@@ -195,7 +220,7 @@ function App() {
   useEffect(() => {
     if (!signedIn) return;
     fetchBudgets(accountId).then(setBudgets).catch(() => setBudgets(null));
-  }, [accountId, refreshKey, signedIn]);
+  }, [accountId, refreshKey, signedIn, tab]);
 
   const overBudget = budgets?.budgets.filter((b) => b.status === "over") ?? [];
 
@@ -337,7 +362,12 @@ function App() {
     if (!confirm("This will delete all imported transactions. Accounts and categories are kept. Continue?")) {
       return;
     }
-    await resetAllData();
+    try {
+      await resetAllData();
+    } catch (e) {
+      alert(`Nothing was deleted: ${e instanceof Error ? e.message : "the server didn't answer."}`);
+      return;
+    }
     loadAccounts();
     setRange(ALL_TIME);
     setRefreshKey((k) => k + 1);
@@ -352,6 +382,8 @@ function App() {
       setAuth({ authRequired: true, authenticated: false });
     }
   };
+
+  const activeAccounts = accounts.filter((a) => !a.archived);
 
   // The filters only apply to views that show transaction data. Goals and net worth aren't
   // transaction-scoped at all -- they're measured from manually-logged amounts, not imports.
@@ -419,11 +451,13 @@ function App() {
                     title="Filter by account"
                   >
                     <option value="">All accounts</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
+                    {accounts
+                      .filter((a) => !a.archived || a.id === accountId)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.archived ? `${a.name} (archived)` : a.name}
+                        </option>
+                      ))}
                   </select>
                 )}
               </>
@@ -487,7 +521,7 @@ function App() {
             // An alert can pick an account while Upload is already open; remounting is what makes
             // the page re-read that hand-off, the same way switching to the tab would.
             key={handoff.uploadAccountId ?? "no-pick"}
-            accounts={accounts}
+            accounts={activeAccounts}
             selectedAccountId={handoff.uploadAccountId ?? accountId}
             onDone={() => {
               loadAccounts();

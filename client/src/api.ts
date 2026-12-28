@@ -563,8 +563,11 @@ export function createGoal(goal:{ name: string; target_amount: number; target_da
   return request<Goal>("/goals", { method: "POST", body: JSON.stringify(goal) });
 }
 
-/** Any subset of the editable fields; omitted fields are left unchanged. Currency can't be changed once set. */
-export function updateGoal(id: number, changes: { name?: string; target_amount?: number; target_date?: string }) {
+/**
+ * Any subset of the editable fields; omitted fields are left unchanged, and a null `target_date` takes
+ * the deadline off. Currency can't be changed once set.
+ */
+export function updateGoal(id: number, changes: { name?: string; target_amount?: number; target_date?: string | null }) {
   return request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(changes) });
 }
 

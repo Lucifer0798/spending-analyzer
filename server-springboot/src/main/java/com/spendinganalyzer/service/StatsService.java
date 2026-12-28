@@ -308,8 +308,8 @@ public class StatsService {
     }
 
     /**
-     * Earliest and latest date of any transaction at all -- income and transfers too -- for judging
-     * how much of a month is on record. {@link #availableRange} is spend only.
+     * Earliest and latest date of any transaction at all -- income and transfers too: how far the
+     * record goes, and so what a day without spending means. {@link #availableRange} is spend only.
      */
     public DateRange recordRange(Long accountId) {
         return recordRange(accountId, null);
@@ -348,7 +348,11 @@ public class StatsService {
         return partial;
     }
 
-    /** Earliest and latest transaction dates on record, so the UI can bound its pickers. */
+    /**
+     * Earliest and latest day with <em>spending</em>, which is what budgets and challenge ideas go by:
+     * a month with only a paycheck in it so far isn't the one to measure them over. For what's on
+     * record at all, see {@link #recordRange}.
+     */
     public DateRange availableRange(Long accountId) {
         String sql = "SELECT MIN(t.date) AS min_date, MAX(t.date) AS max_date "
                 + SPEND_FILTER + filters(accountId, DateRange.ALL, null);

@@ -9,6 +9,6 @@ export function describeUndo(r: { restored: number; skipped: number; removed: nu
   const parts: string[] = [];
   if (r.removed > 0) parts.push(`removed ${r.removed} imported transaction${r.removed === 1 ? "" : "s"}`);
   if (r.restored > 0) parts.push(`put back ${r.restored} transaction${r.restored === 1 ? "" : "s"}`);
-  if (r.skipped > 0) parts.push(`left ${r.skipped} that changed again since`);
+  if (r.skipped > 0) parts.push(`left ${r.skipped} that changed again since, or whose category or account is gone`);
   return parts.length > 0 ? `Undone — ${parts.join(", ")}.` : "Undone.";
 }

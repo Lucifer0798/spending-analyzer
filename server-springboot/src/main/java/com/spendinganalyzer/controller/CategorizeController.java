@@ -8,6 +8,7 @@ import com.spendinganalyzer.repository.TransactionRepository;
 import com.spendinganalyzer.service.CategorizationService;
 import com.spendinganalyzer.service.ChangeLogService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -49,14 +50,15 @@ public class CategorizeController {
      * can show it and ask first.
      */
     @PostMapping("/categorize/reapply-rules")
-    public ReapplyRulesResult reapplyRules(@RequestParam(defaultValue = "true") boolean dryRun) {
-        if (dryRun) return categorizationService.reapplyRules(true);
+    @Transactional
+    public ResponseEntity<?> reapplyRules(@RequestParam(defaultValue = "true") boolean dryRun) {
+        if (dryRun) return ResponseEntity.ok(categorizationService.reapplyRules(true));
         // Snapshot what the rules can touch, so applying them can be undone from History.
         List<Transaction> before = transactionRepository.findByCategorySource("rule");
         ReapplyRulesResult result = categorizationService.reapplyRules(false);
-        changeLog.recordEdit("reapply-rules",
+        Long changeId = changeLog.recordEdit("reapply-rules",
                 "Re-applied keyword rules (" + (result.changed() + result.cleared()) + " changed)",
                 before, transactionRepository.findByIds(before.stream().map(Transaction::id).toList()), List.of());
-        return result;
+        return ChangeHeader.ok(result, changeId);
     }
 }

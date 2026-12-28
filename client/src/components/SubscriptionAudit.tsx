@@ -67,6 +67,8 @@ export function SubscriptionAudit({
     try {
       await saveRecurringOverride(merchant, "cancel");
       onChanged();
+    } catch (e) {
+      alert(`That wasn't saved: ${e instanceof Error ? e.message : "the server didn't answer."}`);
     } finally {
       setBusy(null);
     }

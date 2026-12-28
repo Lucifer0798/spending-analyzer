@@ -174,12 +174,15 @@ class ChangeLogServiceTest {
         transactions.updateCategory(id, "Other", "rule");
         keywordRules.create("VET", "Healthcare");
 
-        categorize.reapplyRules(false);
+        assertThat(categorize.reapplyRules(true).getHeaders().getFirst("X-Change-Id")).isNull();   // a preview
+        var applied = categorize.reapplyRules(false);
         assertThat(get(id).category()).isEqualTo("Healthcare");
         assertThat(latest().summary()).isEqualTo("Re-applied keyword rules (1 changed)");
+        assertThat(applied.getHeaders().getFirst("X-Change-Id")).isEqualTo(String.valueOf(latest().id()));
 
         undo(latest());
         assertThat(get(id).category()).isEqualTo("Other");
+        assertThat(categorize.reapplyRules(true).getHeaders().getFirst("X-Change-Id")).isNull();
     }
 
     @Test

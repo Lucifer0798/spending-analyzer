@@ -70,6 +70,8 @@ function RecurringActions({
     try {
       await action();
       onChanged();
+    } catch (e) {
+      alert(`That wasn't saved: ${e instanceof Error ? e.message : "the server didn't answer."}`);
     } finally {
       setBusy(false);
     }

@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { deleteBudget, setBudget } from "../../api";
-import type { BudgetPeriod, BudgetProgress, BudgetSummary, CategoryDetail, EscalationType } from "../../types";
+import type { Budget, BudgetPeriod, BudgetProgress, BudgetSummary, CategoryDetail, EscalationType } from "../../types";
 import { currency } from "../../format";
 import { dayMonth } from "../../dates";
 import type { Run } from "./types";
@@ -60,20 +60,21 @@ export function BudgetsSection({
   // limit draft above: falls back to the saved budget's own period, or "monthly" for a new one.
   const [periodDrafts, setPeriodDrafts] = useState<Record<string, BudgetPeriod>>({});
 
-  const budgetByCategory = new Map((budgets?.budgets ?? []).map((b) => [b.category, b]));
-  // Null when accounts use different currencies — budgets is empty in that case too, so this
-  // only matters for formatting the (necessarily present) saved rows below.
+  // Apart from each other because across accounts in different currencies there's no progress to
+  // show, while the targets are still set -- and still there to change or clear.
+  const savedByCategory = new Map((budgets?.saved ?? []).map((b) => [b.category, b]));
+  const progressByCategory = new Map((budgets?.budgets ?? []).map((b) => [b.category, b]));
   const budgetCurrency = budgets?.currency ?? "USD";
 
-  const escalationDraftFor = (category: string, saved: BudgetProgress | undefined) =>
+  const escalationDraftFor = (category: string, saved: Budget | undefined) =>
     escalationDrafts[category] ?? {
-      type: saved?.escalationType ?? "",
-      value: saved?.escalationValue != null ? String(saved.escalationValue) : "",
-      frequencyMonths: saved?.escalationFrequencyMonths != null ? String(saved.escalationFrequencyMonths) : "3",
+      type: saved?.escalation_type ?? "",
+      value: saved?.escalation_value != null ? String(saved.escalation_value) : "",
+      frequencyMonths: saved?.escalation_frequency_months != null ? String(saved.escalation_frequency_months) : "3",
       // Carried through so a Save that never opens this editor (only changing the plain limit)
       // keeps counting from whenever the schedule actually started, instead of quietly resetting
       // it to "now" and erasing every period it already elapsed.
-      startMonth: saved?.escalationStartMonth ?? "",
+      startMonth: saved?.escalation_start_month ?? "",
     };
 
   return (
@@ -88,8 +89,9 @@ export function BudgetsSection({
         <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
           <tbody className="divide-y divide-slate-100 bg-white dark:divide-slate-800 dark:bg-slate-950">
             {spendingCategories.map((c) => {
-              const saved = budgetByCategory.get(c.name);
-              const draft = budgetDrafts[c.name] ?? (saved ? String(saved.baseLimit) : "");
+              const saved = savedByCategory.get(c.name);
+              const progress = progressByCategory.get(c.name);
+              const draft = budgetDrafts[c.name] ?? (saved ? String(saved.monthly_limit) : "");
               const parsed = Number(draft);
 
               const isOpen = escalationOpen[c.name] ?? false;
@@ -111,12 +113,12 @@ export function BudgetsSection({
                       // always carries forward unchanged.
                       startMonth: eDraft.startMonth || undefined,
                     };
-              const savedEscalationKey = saved?.escalationType
-                ? `${saved.escalationType}:${saved.escalationValue}:${saved.escalationFrequencyMonths}`
+              const savedEscalationKey = saved?.escalation_type
+                ? `${saved.escalation_type}:${saved.escalation_value}:${saved.escalation_frequency_months}`
                 : "";
               const draftEscalationKey = eDraft.type ? `${eDraft.type}:${eDraft.value}:${eDraft.frequencyMonths}` : "";
 
-              const rolloverChecked = rolloverDrafts[c.name] ?? saved?.rolloverStartMonth != null;
+              const rolloverChecked = rolloverDrafts[c.name] ?? saved?.rollover_start_month != null;
 
               const periodDraft = periodDrafts[c.name] ?? saved?.period ?? "monthly";
               const isMonthly = periodDraft === "monthly";
@@ -132,9 +134,9 @@ export function BudgetsSection({
                 Number.isFinite(parsed) &&
                 parsed > 0 &&
                 (escalationValid || !isMonthly) &&
-                (parsed !== saved?.baseLimit ||
+                (parsed !== saved?.monthly_limit ||
                   draftEscalationKey !== savedEscalationKey ||
-                  rolloverForSave !== (saved?.rolloverStartMonth != null) ||
+                  rolloverForSave !== (saved?.rollover_start_month != null) ||
                   periodDraft !== (saved?.period ?? "monthly"));
 
               const save = () =>
@@ -148,16 +150,17 @@ export function BudgetsSection({
                   <tr>
                     <td className="px-4 py-2">
                       <div className="text-sm text-slate-800 dark:text-slate-200">{c.name}</div>
-                      {saved && (
+                      {progress && (
                         <div className="text-xs text-slate-500">
-                          {currency(saved.spent, 0, budgetCurrency)} spent of {currency(saved.monthlyLimit, 0, budgetCurrency)} {periodRangeLabel(saved)}
+                          {currency(progress.spent, 0, budgetCurrency)} spent of{" "}
+                          {currency(progress.monthlyLimit, 0, budgetCurrency)} {periodRangeLabel(progress)}
                         </div>
                       )}
-                      {saved?.escalationType && !isOpen && (
-                        <div className="text-xs text-slate-400">{escalationSummary(saved, budgetCurrency)}</div>
+                      {progress?.escalationType && !isOpen && (
+                        <div className="text-xs text-slate-400">{escalationSummary(progress, budgetCurrency)}</div>
                       )}
-                      {saved?.rolloverStartMonth && saved.rolloverCarryIn !== 0 && (
-                        <div className="text-xs text-slate-400">{rolloverSummary(saved, budgetCurrency)}</div>
+                      {progress?.rolloverStartMonth && progress.rolloverCarryIn !== 0 && (
+                        <div className="text-xs text-slate-400">{rolloverSummary(progress, budgetCurrency)}</div>
                       )}
                     </td>
                     <td className="px-4 py-2 text-right">
@@ -226,7 +229,7 @@ export function BudgetsSection({
                             onClick={() => setEscalationOpen((o) => ({ ...o, [c.name]: !isOpen }))}
                             className="text-xs text-indigo-600 hover:underline dark:text-indigo-400"
                           >
-                            {isOpen ? "Hide auto-increase" : saved?.escalationType ? "Edit auto-increase" : "+ Auto-increase"}
+                            {isOpen ? "Hide auto-increase" : saved?.escalation_type ? "Edit auto-increase" : "+ Auto-increase"}
                           </button>
                           <label className="flex items-center gap-1 text-xs text-slate-500">
                             <input
@@ -314,8 +317,8 @@ export function BudgetsSection({
       )}
       {budgets?.mixedCurrencies && (
         <p className="mt-3 text-sm text-slate-500">
-          Accounts use different currencies, so budget progress isn't shown here — targets can
-          still be set below.
+          Accounts use different currencies, so budget progress isn't shown here. Targets can still
+          be set above; pick one account on the Dashboard to see how it's doing against them.
         </p>
       )}
     </section>

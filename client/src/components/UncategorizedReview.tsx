@@ -50,6 +50,9 @@ export function UncategorizedReview({ accountId, categories, onChanged, initiall
         text={`All caught up — every transaction has a category. ${lastDone}`}
         changeId={lastChangeId}
         onUndone={() => {
+          // The queue comes back in this note's place, and would offer to undo the same thing again.
+          setLastDone(null);
+          setLastChangeId(null);
           load();
           onChanged();
         }}

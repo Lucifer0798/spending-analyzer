@@ -1,56 +1,12 @@
 import { useState } from "react";
 import type { DateBounds, DateRangeValue } from "../types";
-import { ALL_TIME } from "../types";
-import { isoDate } from "../dates";
+import { PRESETS, presetFor, rangeForPreset, type PresetId } from "../datePresets";
+import { todayIso } from "../dates";
 
 interface Props {
   value: DateRangeValue;
   bounds: DateBounds | null;
   onChange: (range: DateRangeValue) => void;
-}
-
-type PresetId = "all" | "3m" | "6m" | "12m" | "year" | "custom";
-
-const PRESETS: { id: PresetId; label: string }[] = [
-  { id: "all", label: "All time" },
-  { id: "3m", label: "Last 3 months" },
-  { id: "6m", label: "Last 6 months" },
-  { id: "12m", label: "Last 12 months" },
-  { id: "year", label: "This year" },
-  { id: "custom", label: "Custom…" },
-];
-
-/**
- * Presets are anchored to the most recent transaction rather than today's date.
- * Statements are usually imported after the fact, so "last 3 months" measured from
- * today would show nothing at all for data that ends a few months back.
- */
-function rangeForPreset(preset: PresetId, anchorDate: string): DateRangeValue {
-  const anchor = new Date(`${anchorDate}T00:00:00Z`);
-
-  const monthsBack = (months: number): DateRangeValue => {
-    const start = new Date(anchor);
-    start.setUTCMonth(start.getUTCMonth() - months + 1);
-    start.setUTCDate(1);
-    return { from: isoDate(start), to: anchorDate };
-  };
-
-  switch (preset) {
-    case "3m":
-      return monthsBack(3);
-    case "6m":
-      return monthsBack(6);
-    case "12m":
-      return monthsBack(12);
-    case "year":
-      return { from: `${anchor.getUTCFullYear()}-01-01`, to: anchorDate };
-    default:
-      return ALL_TIME;
-  }
-}
-
-function sameRange(a: DateRangeValue, b: DateRangeValue) {
-  return a.from === b.from && a.to === b.to;
 }
 
 export function DateRangePicker({ value, bounds, onChange }: Props) {
@@ -60,12 +16,11 @@ export function DateRangePicker({ value, bounds, onChange }: Props) {
   const [customOpen, setCustomOpen] = useState(false);
   // Today, read once rather than on every render -- it's only the anchor until the data's own
   // latest date arrives, and a render has to give the same answer each time it runs.
-  const [today] = useState(() => isoDate(new Date()));
+  const [today] = useState(todayIso);
 
   const anchor = bounds?.latest ?? today;
 
-  const matchingPreset = PRESETS.find((p) => p.id !== "custom" && sameRange(rangeForPreset(p.id, anchor), value))?.id;
-  const preset: PresetId = customOpen || !matchingPreset ? "custom" : matchingPreset;
+  const preset: PresetId = customOpen ? "custom" : presetFor(value, anchor);
   const showCustom = preset === "custom";
 
   const handlePreset = (id: PresetId) => {

@@ -24,6 +24,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.tuple;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -243,6 +244,9 @@ class BudgetControllerTest {
         assertThat(summary.budgets()).isEmpty();
         assertThat(summary.currency()).isNull();
         assertThat(summary.mixedCurrencies()).isTrue();
+        // The target is still set, so Manage can show it, change it or clear it.
+        assertThat(summary.saved()).extracting(Budget::category, Budget::monthlyLimit)
+                .containsExactly(tuple("Groceries", 500.0));
 
         // A single account is unaffected — the mismatch only exists across "all accounts".
         assertThat(controller.list(1L, "2026-06").mixedCurrencies()).isFalse();
@@ -394,13 +398,16 @@ class BudgetControllerTest {
     @Test
     @DisplayName("spending exactly the target isn't over it, however the cents add up")
     void exactlyTheTargetIsNotOver() {
+        // 275 with 109.42 left over from June is 384.42 -- or, in floating point, a hair less.
         transactions.insertBatch(List.of(
-                new ParsedTransaction("2026-06-05", "FARE", 0.10, "debit", "Transportation"),
-                new ParsedTransaction("2026-06-06", "FARE", 0.20, "debit", "Transportation")
+                new ParsedTransaction("2026-06-05", "FARES", 165.58, "debit", "Transportation"),
+                new ParsedTransaction("2026-07-06", "FARES", 384.42, "debit", "Transportation")
         ), "cents-batch", 1L);
-        controller.set(body("Transportation", 0.30));   // 0.1 + 0.2 is a hair over 0.3 in floating point
+        budgets.upsert("Transportation", 275.0, null, null, null, null, "2026-06");
 
-        assertThat(progressFor("Transportation", "2026-06").status()).isEqualTo("near");
+        BudgetProgress july = progressFor("Transportation", "2026-07");
+        assertThat(july.remaining()).isZero();
+        assertThat(july.status()).isEqualTo("near");
     }
 
     @Test

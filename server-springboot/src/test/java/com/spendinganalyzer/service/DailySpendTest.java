@@ -72,6 +72,21 @@ class DailySpendTest {
     }
 
     @Test
+    @DisplayName("says how far the record goes, whatever the range, so a quiet day can be told from one not imported yet")
+    void endsOfTheRecord() {
+        assertThat(controller.dailySpend(1L, null, null)).containsEntry("recordFrom", null).containsEntry("recordTo", null);
+
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-05-04", "PAYROLL", 3000, "credit", "Income"),
+                new ParsedTransaction("2026-05-15", "SHOP", 20, "debit", "Shopping"),
+                new ParsedTransaction("2026-05-30", "PAYROLL", 3000, "credit", "Income")
+        ), "daily-test", 1L);
+
+        assertThat(controller.dailySpend(1L, "2026-05-10", "2026-05-20"))
+                .containsEntry("recordFrom", "2026-05-04").containsEntry("recordTo", "2026-05-30");
+    }
+
+    @Test
     @DisplayName("all accounts across two currencies is not applicable rather than mixing them")
     void mixedCurrencies() {
         accounts.create("Euro account", "checking", "EUR");

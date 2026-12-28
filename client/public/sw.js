@@ -84,8 +84,13 @@ async function asset(request) {
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok) {
-    const cache = await caches.open(ASSET_CACHE);
-    await cache.put(request, response.clone());
+    // A full disk or a private window can refuse to store it: the page still gets its file.
+    try {
+      const cache = await caches.open(ASSET_CACHE);
+      await cache.put(request, response.clone());
+    } catch {
+      // Not cached, so it's downloaded again next time.
+    }
   }
   return response;
 }

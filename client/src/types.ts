@@ -174,6 +174,8 @@ export interface UploadResult {
   inserted: number;
   preCategorized: number;
   skippedDuplicates: number;
+  /** Rows left out for having no date or amount that could be read. */
+  unreadable: number;
   parsed: number;
   accountId: number;
   accountName: string;
@@ -424,6 +426,9 @@ export interface DailySpend {
   applicable: boolean;
   currency?: string;
   days: { date: string; total: number; count: number }[];
+  /** The first and last day of any transaction on record, whatever the range; null without any. */
+  recordFrom?: string | null;
+  recordTo?: string | null;
 }
 
 /** Spend at one merchant -- branches and order references counted as one place. */
@@ -553,6 +558,7 @@ export interface Budget {
   escalation_start_month: string | null;
   /** YYYY-MM rollover starts accumulating from, or null when unused budget doesn't carry forward. */
   rollover_start_month: string | null;
+  period: BudgetPeriod;
   updated_at: string;
   /** When it was first set -- the monthly summary counts a budget only for months it existed in. */
   created_at: string;
@@ -600,6 +606,8 @@ export interface BudgetSummary {
   /** Null when "all accounts" spans more than one currency — budgets is empty in that case. */
   currency: string | null;
   mixedCurrencies: boolean;
+  /** Every target as it was set, whether or not there's progress to show against it. */
+  saved: Budget[];
 }
 
 export interface Prediction {
@@ -645,6 +653,11 @@ export interface BackupSummary {
   netWorthTarget: boolean;
   keywordRules: number;
   transferPairs: number;
+  duplicateDismissals: number;
+  merchantNames: number;
+  challenges: number;
+  refundPairs: number;
+  splitRepayments: number;
 }
 
 /** "A description containing this keyword, as a whole word, goes in this category." */

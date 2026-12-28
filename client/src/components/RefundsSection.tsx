@@ -48,7 +48,7 @@ function PairList({
  * Every refund paired with its purchase, with undo. Suggestions are reviewed on the Transactions
  * page; this is where to take a decision back.
  */
-export function RefundsSection() {
+export function RefundsSection({ refreshKey, onChanged }: { refreshKey: unknown; onChanged: () => void }) {
   const [confirmed, setConfirmed] = useState<RefundPairView[]>([]);
   const [dismissed, setDismissed] = useState<RefundPairView[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -64,7 +64,8 @@ export function RefundsSection() {
       .catch(() => setError("Couldn't load refunds."));
   };
 
-  useEffect(load, []);
+  // Follows the page's reloads: undoing something in History, or a restore, changes this list too.
+  useEffect(load, [refreshKey]);
 
   const undo = async (p: RefundPairView) => {
     setBusyId(p.id);
@@ -76,7 +77,7 @@ export function RefundsSection() {
           ? `Unpaired — "${p.purchase.description}" counts in full again, and the refund as it's filed.`
           : "That pair can be suggested again."
       );
-      load();
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Undo failed.");
     } finally {

@@ -31,24 +31,30 @@ public class BudgetService {
         this.stats = stats;
     }
 
+    /**
+     * @param budgets progress against each target; empty across accounts in different currencies
+     * @param saved   every target as it was set, whether or not there's progress to show against it
+     */
     public record BudgetSummary(
             String month,
             List<BudgetProgress> budgets,
             double totalLimit,
             double totalSpent,
             String currency,
-            boolean mixedCurrencies
+            boolean mixedCurrencies,
+            List<Budget> saved
     ) {}
 
     public BudgetSummary progress(Long accountId, String requestedMonth) {
         String month = resolveMonth(accountId, requestedMonth);
         String currency = stats.resolveCurrency(accountId);
+        List<Budget> saved = budgets.findAll();
 
         // "All accounts" spanning more than one currency has no single unit for a target or a
         // total spent — a limit set once can't be compared against spend in two currencies at
         // once, so this asks for one account instead of showing a number that mixes them.
         if (currency == null) {
-            return new BudgetSummary(month, List.of(), 0, 0, null, true);
+            return new BudgetSummary(month, List.of(), 0, 0, null, true, saved);
         }
 
         YearMonth measuredMonth = YearMonth.parse(month);
@@ -65,7 +71,7 @@ public class BudgetService {
         double totalLimit = 0;
         double totalSpent = 0;
 
-        for (Budget budget : budgets.findAll()) {
+        for (Budget budget : saved) {
             boolean monthly = Budget.MONTHLY.equals(budget.period());
             DateRange periodRange = periodRange(budget, measuredMonth, weekAnchor);
             Map<String, Double> spentInRange =
@@ -110,7 +116,7 @@ public class BudgetService {
             }
         }
 
-        return new BudgetSummary(month, rows, Money.round2(totalLimit), Money.round2(totalSpent), currency, false);
+        return new BudgetSummary(month, rows, Money.round2(totalLimit), Money.round2(totalSpent), currency, false, saved);
     }
 
     /**
