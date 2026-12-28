@@ -6,7 +6,7 @@
     Signs in, fetches GET /api/backup (everything: accounts, transactions, categories, budgets,
     merchant memory, goals, tags, net worth, receipts...), checks the file is a complete backup,
     saves it as spending-analyzer-backup-YYYY-MM-DD.json, and deletes all but the newest -Keep.
-    Restore one from the app's Manage page -> Backup -> Restore.
+    Restore one from the app's Manage page -> Backup -> Import backup.
 
     The password is never written in plain text: run once with -SavePassword and it is stored
     encrypted with Windows DPAPI, readable only by this Windows user on this PC. Works on the

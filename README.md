@@ -99,8 +99,12 @@ categorization and forecasts included — runs on your machine.
 ```bash
 docker run -p 4000:4000 -v spending-data:/data \
   -e APP_PASSWORD=pick-something \
+  -e TZ=Asia/Kolkata \
   ghcr.io/lucifer0798/spending-analyzer:latest
 ```
+
+`TZ` is your own time zone. Leave it out and the container is on UTC, so what the app calls "today"
+changes at midnight there.
 
 Every merge to `main` publishes an image, tagged `latest` and with the commit it was built from,
 for both `linux/amd64` and `linux/arm64` — so it runs on ordinary servers and on Arm machines
@@ -126,7 +130,7 @@ one port.
 The password isn't optional here. The image refuses to start without one, because an image
 exists to be run somewhere reachable and coming up open on a network is the mistake nobody
 notices. With compose you can put `APP_PASSWORD` in `server-springboot/.env` (copy
-`.env.example`) rather than typing it each time.
+`.env.example`) rather than typing it each time, and `TZ` beside it.
 
 Your database lives in a named volume either way, so it survives `docker compose down`, a
 `docker rm`, and any rebuild or image upgrade.
@@ -262,6 +266,7 @@ none of them set.
 | `FORWARD_HEADERS_STRATEGY` | `none` | `native` trusts `X-Forwarded-For`/`-Proto` from a private-range proxy, so the login lockout sees real client addresses behind one. Only set it where nothing but the proxy can reach the app — `deploy/server` does |
 | `SPENDING_ANALYZER_DB` | `./data.sqlite` | Path to the SQLite file. The container points this at `/data` on a volume |
 | `PORT` | `4000` | Port the server listens on |
+| `TZ` | *(the machine's; UTC in a container)* | Time zone for "today", which challenges, goals, due dates and the monthly summary go by — e.g. `Asia/Kolkata`. For Docker; run directly, the app follows the machine |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:[*]`, `http://127.0.0.1:[*]` | Comma-separated origin patterns allowed to call `/api`. Loopback on any port by default, because Vite moves off 5173 when it's taken. Blank turns CORS off, which is what the container does — packaged as one artifact the frontend is same-origin and needs no exception |
 
 ---

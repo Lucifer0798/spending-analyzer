@@ -16,6 +16,9 @@ services:
       FORWARD_HEADERS_STRATEGY: native
       # Same-origin behind Caddy, so no CORS exception is wanted.
       CORS_ALLOWED_ORIGINS: ""
+      # Whose midnight ends the day: challenges, goals and the monthly summary all go by "today",
+      # and a container is on UTC unless told otherwise. Java reads this variable by itself.
+      TZ: ${TZ:-UTC}
     volumes:
       - spending-data:/data
     restart: unless-stopped
