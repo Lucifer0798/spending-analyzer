@@ -53,7 +53,9 @@ public class RefundMatchingService {
     /** What marks a credit as a refund on its own, for a partial one. "CREDIT" alone doesn't. */
     private static final Pattern REFUND_SIGNAL = Pattern.compile(
             "\\b(REFUNDS?|REFUNDED|RFND|RETURNS?|RETURNED|RTN|REVERSAL|REVERSED)\\b");
-    private static final Pattern LEFTOVER_PUNCTUATION = Pattern.compile("^[\\s\\-:/*]+|[\\s\\-:/]+$");
+    /** The lookbehind keeps a long run in the middle from being retried from each of its characters. */
+    private static final Pattern LEFTOVER_PUNCTUATION =
+            Pattern.compile("^[\\s\\-:/*]+|(?<![\\s\\-:/])[\\s\\-:/]+$");
 
     private final NamedParameterJdbcTemplate jdbc;
     private final TransactionRepository transactions;
