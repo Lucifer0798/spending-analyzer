@@ -130,22 +130,22 @@ disables both links until there's history.
 **Undo is snapshot-based and refuses to overwrite newer work.** `ChangeLogService` writes a
 `change_log` row (V28) per change, its `payload` JSON (Jackson 3's `tools.jackson` `ObjectMapper`)
 holding `RowChange(before, after)` per affected transaction -- `after` null for a delete -- plus
-`MemoryChange`s and, for an import, the upload batch id. Recorded from the controllers: single
-PATCH (summary `"desc" → Category` when only the category changed, else `Edited "desc"`),
-bulk-category (the review queue uses it), single and bulk delete, `reapply-rules` with
-`dryRun=false` (snapshot of every `rule` row before, re-read after), and each upload. `recordEdit`
-drops rows that came out identical, and records nothing if nothing changed. Undo restores a row only
-if every stored column still equals `after` (`sameStored`); otherwise it's skipped and counted.
-Deletes come back via `insertWithId` -- AUTOINCREMENT never reuses an id, and `transaction_tags`
-rows outlive a delete, so tags reattach; receipts and transfer pairs were deleted and don't (the
-entry carries `receiptsLost`). A category correction's memory lesson is captured *before* the
+`MemoryChange`s and, for an import, the upload batch id. Recorded from the controllers: single PATCH
+(summary `"desc" → Category` when only the category changed, else `Edited "desc"`), bulk-category
+(the review queue uses it), single and bulk delete, `reapply-rules` with `dryRun=false` (snapshot of
+every `rule` row before, re-read after), and each upload. `recordEdit` drops rows that came out
+identical, and records nothing if nothing changed. Undo restores a row only if every stored column
+still equals `after` (`sameStored`); otherwise it's skipped and counted. Deletes come back via
+`insertWithId` -- AUTOINCREMENT never reuses an id, and `transaction_tags` rows outlive a delete, so
+tags reattach (as do links: "Undoing a delete restores its links"); receipts were deleted and don't
+(the entry carries `receiptsLost`). A category correction's memory lesson is captured *before* the
 `remember` call (`memoryBefore`: the catch-all rule's category and source, or none) and undone only
-while the catch-all still holds the corrected category as 'user'; then it's set back
-(`setCatchAll`) or removed (`deleteCatchAll`). Undoing an import deletes the batch's remaining rows
-the way bulk delete does. Entries past the newest 200 are dropped on insert; reset and backup
-restore clear the log, since its snapshots describe a dataset that's gone. A partially failed PATCH
-(a 400 from a later field after an earlier one was written) isn't recorded -- pre-existing
-behaviour that undo can't see.
+while the catch-all still holds the corrected category as 'user'; then it's set back (`setCatchAll`)
+or removed (`deleteCatchAll`). Undoing an import deletes the batch's remaining rows the way bulk
+delete does. Entries past the newest 200 are dropped on insert; reset and backup restore clear the
+log, since its snapshots describe a dataset that's gone. PATCH checks the whole request before
+writing any of it, in one transaction: a 400 for one field used to leave the fields before it saved,
+with no entry here.
 
 > Undo in place: each recording endpoint returns its entry as `changeId` (null when nothing was
 > recorded) -- PATCH/DELETE `/transactions/{id}`, bulk-category, bulk-delete (via `withChangeId`,
@@ -155,6 +155,16 @@ behaviour that undo can't see.
 > uncategorized review keeps its note up after undoing (clearing it there left the old "✓ X →
 > Category" line showing); the upload summary's "Undo this import" replaces the summary with what
 > was removed.
+
+**Undo never brings back a reference to something gone.** Categories are named as text and accounts
+by id, with no foreign keys, so nothing else would stop it. A category deleted or renamed since
+isn't put back: the rest of an edit is undone without it, a deleted row returns uncategorized (the
+review queue asks again), memory is forgotten rather than set back, and a budget or rule naming it
+is skipped. A deleted row whose account is gone returns to the default one, where deleting an
+account moves its transactions -- or is skipped, if that's in another currency. Undoing a rename
+also renames what's been filed under the new name since; undoing an added category is refused while
+anything uses it (`CategoryRepository.inUse`). An entry's id is the insert's generated key: `SELECT
+MAX(id)` handed 101 of 160 parallel edits somebody else's, whose Undo then undid the wrong change.
 
 **The double-charge detector groups by account, merchant key and cents, and skips habits.**
 `DuplicateChargeService` reads every debit outside transfer and income categories, keys it by
@@ -280,7 +290,7 @@ at `max-w-[calc(100%-1.75rem)]` so the ✎ fits beside it. Both review lists' te
 **The monthly summary is computed on read and hedges rather than asserts.** `MonthlySummaryService`
 takes the last complete calendar month by `Clock`, follows the account filter and ignores the date
 filter. It reuses `computeCategoryTotals`, `BudgetService.progress(month)` and `ChallengeService.all()`
-and stores nothing. `newestTransaction` is set when the latest spend on record is before the month's
+and stores nothing. `newestTransaction` is set when the latest transaction on record is before the month's
 end (the month may not be fully imported -- a rent not yet imported reads as a big "drop"), and
 `dataStarts` when the record begins more than `START_SLACK_DAYS` into the month before. Budgets count
 only if monthly and created by the month's end, via `budgets.created_at`. `Budget` carries
@@ -301,14 +311,22 @@ fills the form; its title becomes the name only if it's started unchanged.
 **The Year page compares like for like.** `YearReviewService` takes the month numbers each year has
 data for (any income or spend) and compares only those both have: category changes are summed month
 by month over them (one category query per shared month per year), and `YearComparison` carries
-spent, income, saved and savings rate for both, plus `likeForLike` when that's fewer months than
-one of the years has. No month in common means no comparison (null), not a misleading one.
-A month only partly on record is left out of both the comparison and `quietestMonth`: judged from
-every transaction (`StatsService.recordRange`, income included -- `availableRange` is spend only),
-it's the month the record ends in unless that's within 3 days of its end, and the one it starts in
-when that's after day 7. Without that, 27 days of this October were set against all of last October
--- a rent not yet imported read as a big drop (found in review round three). `quietestMonth` needs
-two candidates.
+spent, income, saved and savings rate for both, plus `likeForLike` when that's fewer months than one
+of the years has. No month in common means no comparison (null), not a misleading one. A month only
+partly on record (`StatsService.partialMonths`) is left out of both the comparison and
+`quietestMonth`: it's the month the record ends in unless that's within 3 days of its end, and the
+one it starts in when that's after day 7. Without that, 27 days of this October were set against all
+of last October -- a rent not yet imported read as a big drop (found in review round three).
+`quietestMonth` needs two candidates.
+
+**Two ranges say what's on record.** `StatsService.recordRange` runs from the first to the last day
+with any transaction; `availableRange` counts only *spending*, and only the budgets' default month
+and the challenge ideas go by it (a month with just a paycheck in it so far isn't the one to
+measure). Whatever asks how far the data reaches needs the first: `/date-bounds` and so the date
+presets, the calendar's `recordFrom`/`recordTo`, how far a challenge is judged (`dataThrough`), the
+monthly summary's caveats, `partialMonths`. By spending alone, a no-spend week looked like a missing
+statement. `partialMonths` also keeps half a month out of the forecast and the goal plan's surplus
+-- four days of December aren't a drop in spending -- unless there's no whole month to go by.
 
 **A transaction's own note is separate from `split_note`.** `note` (V31) is free text on any
 transaction; `split_note` belongs to a split and is cleared with it. PATCH `note` is trimmed, blank
@@ -326,6 +344,11 @@ compare `CAST(ROUND(t.amount * 100) AS INTEGER)`, the full statement amount, not
 Comparisons are amounts only; an exact amount or a range is ORed with the usual description and
 merchant-name match, because a plain number is often a store or reference number. Because it lives
 in `appendSearchFilter`, the list, its count, CSV export and filter presets all get it.
+
+**Text of several words also matches the merchant's key** (`descriptionsOfMerchantsLike`), not just
+the description: the links from top merchants, the year review and the double-charge review search
+for a cleaned name, "STORE OXFORD ST", and the description may have something between its words
+("STORE 4471 OXFORD ST").
 
 **Look-alike suggestions are deliberately narrow.** Keys are grouped by their first word (split on
 anything not a letter or digit) when it's at least four characters, not all digits, and not a
@@ -361,14 +384,14 @@ merchants dropped, "cancel" flags applied), and `SubscriptionAuditService.audit(
 needs no repositories, so it's unit-tested without Spring. Findings are numbers (`fromAmount`,
 `toAmount`, `chargedOn`, `flaggedOn`, `yearlyAmount`), not sentences -- the client words them and
 formats the currency. Rules: `still_charging` when the latest charge's date is *after* the date part
-of the cancel override's `created_at` (same day is ambiguous, so not counted), costed as a year at
-the latest price; `price_increase` when `priceChanged` and the latest is above `previousAmount` and
-the series isn't flagged to cancel (flagged, the rise is moot), costed as the difference times
-charges per year by cadence (52/26/12/4/1); `overlap` when two or more unflagged series share
-category and cadence with each latest charge under `SMALL_CHARGE` ($50, which keeps rent, insurance
-and most utility bills out) -- worded as "worth checking", since it's a heuristic. Sorted
-still-charging first, then by yearly amount. The card is keyed to the charges list's data, so
-flagging from either updates both.
+of the cancel override's `created_at` (same day is ambiguous, so not counted; turning an "exclude"
+into a "cancel" starts it over), costed as a year at the latest price; `price_increase` when
+`priceChanged` and the latest is above `previousAmount` and the series isn't flagged to cancel
+(flagged, the rise is moot), costed as the difference times charges per year by cadence
+(52/26/12/4/1); `overlap` when two or more unflagged series share category and cadence with each
+latest charge under `SMALL_CHARGE` ($50, which keeps rent, insurance and most utility bills out) --
+worded as "worth checking", since it's a heuristic. Sorted still-charging first, then by yearly
+amount. The card is keyed to the charges list's data, so flagging from either updates both.
 
 > Possible double charges joined the alerts menu later as one "nudge" item (between the serious
 > items and statements due), fetched in App on the same every-tab-change cadence but *with* the
@@ -496,9 +519,9 @@ again** instead of a login form that can't work; it re-runs when the browser com
 
 **`GlobalExceptionHandler`'s catch-all honours Spring's own status-carrying exceptions.** Anything
 implementing `org.springframework.web.ErrorResponse` (`NoResourceFoundException`, method not
-allowed, missing parameter) now gets its own status instead of a 500 -- before, a request for a
-missing static file came back as "Unexpected error" with a 500. Found because browsers probe for
-icon files.
+allowed, missing parameter) now gets its own status instead of a 500 (invalid JSON and a mistyped
+parameter, which don't implement it, are handled by name as 400s) -- before, a request for a missing
+static file came back as "Unexpected error" with a 500. Found because browsers probe for icon files.
 
 **Undoing a delete restores its links.** A delete's History entry also snapshots the refund pairs,
 transfer pairs and split repayments the deleted rows were in (`Payload.links`, read in
@@ -523,47 +546,51 @@ Known gap: History's Undo can restore an old split onto a purchase paired with a
 
 **Who owes you is split charges plus repayments.** A split (V17) is your share of a charge; the rest
 is owed by whoever `split_note` names. `split_repayments` (V33) records money coming back: amount,
-date, and optionally the credit it arrived as (`repayment_id`, unique). `OwedService`: owed = amount
-- share, outstanding = owed - repaid (cents; a split with nothing outstanding isn't listed). A linked
+date, and optionally the credit it arrived as (`repayment_id`). `OwedService`: owed = amount -
+share, outstanding = owed - repaid (cents; a split with nothing outstanding isn't listed). A linked
 credit leaves income (`SplitRepaymentRepository.REPAID_AMOUNT`, by amount; see below) -- but only
-while its charge is still split, so clearing a split (or an
-Undo that does) needs no clean-up and splitting again brings it back. Spending is untouched: it
-already counts only the share. Suggestions per charge: credits in its currency, unsplit, not a
-transfer/refund/linked, 3 days before to 90 after, no more than outstanding, and either naming
-someone from the note (`namesIn` drops words like "owes"/"half"/"split") or exactly the outstanding
-amount -- both first, then a name, then the amount. Recording refuses: not a split charge, nothing
-outstanding, more than outstanding, a debit, a split credit, an already-linked credit, a confirmed
-refund, another currency. Deleting the charge or the credit drops its rows. Undo is
-`DELETE /owed/repayments/{id}`, offered inline on the Dashboard card. The Owed card drops a settled split and
-undoes only the last action, so `GET /owed/repayments` (`OwedService.history`, Manage → Repayments)
-lists them all. Rows from one credit are one entry (`RecordedRepayment`) undone together: undoing
-only some would leave the credit part used, and a linked credit can't be recorded again. A charge no
-longer split keeps its entry, marked as not counting. **One payment can settle several splits** (V34 dropped
-the one-row-per-credit unique index): `settle` spreads a credit over the given splits oldest first,
-each taking what's outstanding until it runs out, and refuses a credit bigger than their total, so
-what's allocated from a credit never exceeds it. A credit already linked anywhere still can't be
-linked again. `Owed.people` groups open splits by each name `namesIn` finds in their notes (two or
-more splits per name and currency); a note naming several people puts a split in several groups, and
-"All paid back" for one person settles those splits in full -- the group says "splits naming them",
-not what that person owes. When a note writes a capitalized name past its first word ("Movie with Jo"), capitalization is the
-signal (`capitalizedNames`): only Title-case words count, and the first word only when what follows
-reads like a name ("Sam and Jo", "Sam, Jo", "Sam owes", "Sam's") -- so "Movie" or "Concert" starting
-a sentence isn't a person. Otherwise names are words of three letters or more (`WORD`), plus a
-capitalized two-letter word that isn't a common short one (`SHORT_NAME`, less `NOT_SHORT_NAMES`: "Me and Jo" names Jo, not "Me"; a
-lower-case "jo" doesn't count). Descriptions are matched on words of two letters up
-(`DESCRIPTION_WORD`), so "ZELLE FROM JO K" finds Jo. The Owed card ignores the account filter, like Challenges -- the header's owed alert isn't
-filtered either, and a filtered card could open onto nothing -- and both still render in the
-Dashboard's "no spending for this account and date range" empty state (review round six). A linked
-credit leaves income by amount: `SplitRepaymentRepository.REPAID_AMOUNT` (what's allocated from it
-to charges still split) comes off it in `EFFECTIVE_AMOUNT`, and `INCOME_FILTER` drops it only when
-that's all of it (`NOT_FULLY_REPAID`) -- so clearing one of several splits a payment covered brings
-back just that split's part. Each split carries `quietDays`
-(since the later of the charge and its latest repayment -- one dated before the charge doesn't
-count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the header's alerts read; `OwedService` takes a
-`Clock` like `ChallengeService` so tests fix "today". The alerts menu measures itself on opening and
-shifts to stay 8px inside the screen: hung from the button's right edge it had run 70px off the left
-on a wide screen, cutting every alert's text. Backups carry `splitRepayments`
-(optional). List rows carry `owed_left` (0 once settled) and `repayment_for`.
+while its charge is still split, so clearing a split (or an Undo that does) needs no clean-up and
+splitting again brings it back. Spending is untouched: it already counts only the share. Suggestions
+per charge: credits in its currency, unsplit, not a transfer/refund/linked, 3 days before to 90
+after, no more than outstanding, and either naming someone from the note (`namesIn` drops words like
+"owes"/"half"/"split") or exactly the outstanding amount -- both first, then a name, then the
+amount. Recording refuses: not a split charge, nothing outstanding, more than outstanding, a debit,
+a split credit, an already-linked credit, a confirmed refund, another currency. Deleting the charge
+or the credit drops its rows. Undo is `DELETE /owed/repayments/{id}`, offered inline on the
+Dashboard card. The Owed card drops a settled split and undoes only the last action, so `GET
+/owed/repayments` (`OwedService.history`, Manage → Repayments) lists them all. Rows from one credit
+are one entry (`RecordedRepayment`) undone together: undoing only some would leave the credit part
+used, and a linked credit can't be recorded again. A charge no longer split keeps its entry, marked
+as not counting. **One payment can settle several splits** (V34 dropped the one-row-per-credit
+unique index): `settle` spreads a credit over the given splits oldest first, each taking what's
+outstanding until it runs out, and refuses a credit bigger than their total, so what's allocated
+from a credit never exceeds it. A credit already linked anywhere still can't be linked again.
+`Owed.people` groups open splits by each name `namesIn` finds in their notes (two or more splits per
+name and currency); a note naming several people puts a split in several groups, and "All paid back"
+for one person settles those splits in full -- the group says "splits naming them", not what that
+person owes. When a note writes a capitalized name past its first word ("Movie with Jo"),
+capitalization is the signal (`capitalizedNames`): only Title-case words count, and the first word
+only when what follows reads like a name ("Sam and Jo", "Sam, Jo", "Sam owes", "Sam's") -- so
+"Movie" or "Concert" starting a sentence isn't a person. Otherwise names are words of three letters
+or more (`WORD`), plus a capitalized two-letter word that isn't a common short one (`SHORT_NAME`,
+less `NOT_SHORT_NAMES`: "Me and Jo" names Jo, not "Me"; a lower-case "jo" doesn't count). Words for
+a time (`TIMES`) are never names: "Dinner March" isn't owed by March, though April and June can be
+people. A first word with a part of its own is one when someone else has a part too -- "Sam $20, Jo
+$30", not "Tickets 2, Jo" (`PART`). Descriptions are matched on words of two letters up
+(`DESCRIPTION_WORD`), so "ZELLE FROM JO K" finds Jo. The Owed card ignores the account filter, like
+Challenges -- the header's owed alert isn't filtered either, and a filtered card could open onto
+nothing -- and both still render in the Dashboard's "no spending for this account and date range"
+empty state (review round six). A linked credit leaves income by amount:
+`SplitRepaymentRepository.REPAID_AMOUNT` (what's allocated from it to charges still split) comes off
+it in `EFFECTIVE_AMOUNT`, and `INCOME_FILTER` drops it only when that's all of it
+(`NOT_FULLY_REPAID`) -- so clearing one of several splits a payment covered brings back just that
+split's part. Each split carries `quietDays` (since the later of the charge and its latest repayment
+-- one dated before the charge doesn't count) and `nudge` (>= `NUDGE_AFTER_DAYS`, 30), which the
+header's alerts read; `OwedService` takes a `Clock` like `ChallengeService` so tests fix "today".
+The alerts menu measures itself on opening and shifts to stay 8px inside the screen: hung from the
+button's right edge it had run 70px off the left on a wide screen, cutting every alert's text.
+Backups carry `splitRepayments` (optional). List rows carry `owed_left` (0 once settled) and
+`repayment_for`.
 
 **Refunds are netted by pairing, not by recategorizing.** A refund used to count as income (the
 categorizer files money in under Income) while its purchase still counted as spending.
@@ -673,9 +700,11 @@ averages count *every* such weekday in the month, zero days included. The month 
 shared range to that day and opens Transactions.
 
 > **`DateRangePicker` derives its selection from `value`.** It used to keep its own `preset` state,
-> so a range set from elsewhere (the calendar) left it claiming "All time" while a one-day filter was
-> active. Now it shows the preset whose range equals `value`, else "Custom…" with the dates; the only
-> state left is `customOpen` (picked Custom, dates not typed yet).
+> so a range set from elsewhere (the calendar) left it claiming "All time" while a one-day filter
+> was active. Now it shows the preset whose range equals `value`, else "Custom…" with the dates; the
+> only state left is `customOpen` (picked Custom, dates not typed yet). Two presets can be the same
+> dates -- in December "This year" is also "Last 12 months" -- so `value` carries the `preset` it
+> was picked as, which goes first while it still matches.
 
 **Re-applying rules only ever touches `category_source = 'rule'` rows.** `CategorizationService`
 has one private `Decider` (memory → keyword rules → built-in, built once per run) shared by
@@ -734,36 +763,38 @@ App sets `reviewUncategorized`, `TransactionsTable` reads `initialReviewOpen` on
 button clears it. The group key joins merchant and currency with a NUL built as
 `String.valueOf((char) 0)`, following #73 — not a `"\u0000"` literal.
 
-**Categorization and forecasting are in-process — no model, no API key, no network.** The
-Anthropic SDK, `AnthropicService`, `AnthropicConfig`, `JsonSchemaBuilder` and `DotenvLoader` (which
-only ever existed to read the key from `.env`) are gone; `/health` no longer reports `hasApiKey`.
+**Categorization and forecasting are in-process — no model, no API key, no network.** The Anthropic
+SDK, `AnthropicService`, `AnthropicConfig`, `JsonSchemaBuilder` and `DotenvLoader` (which only ever
+existed to read the key from `.env`) are gone; `/health` no longer reports `hasApiKey`.
 `CategorizationService` is memory first, then `RuleBasedCategorizer` — static keyword lists, whole-
 word regexes (`(?<![A-Z0-9])` + quoted keyword + `(?![A-Z0-9])`, so `BP` can't fire in `BPAY`),
 first match wins. Order is the conflict policy: on a debit, **fees** before transfers (`TRANSFER
-FEE` is spent), then **transfers**, then subscriptions → dining (`UBER EATS`) → transport (`UBER`)
-→ groceries → travel → utilities → rent → healthcare → entertainment → personal care → education
-→ shopping last (`AMAZON PRIME` is a subscription, plain `AMAZON` shopping). A credit that isn't
-a transfer is `Income`. An unmatched debit stays **null**, never "Other" — the user categorizing
-it is what teaches memory. A rule naming a built-in that's been renamed or deleted is skipped.
-Rule hits are written with `category_source = 'rule'` (V23 widened the CHECK; see below) and are
-**not** written to merchant memory, so memory stays "what the user taught" and a rule fix reaches
-every later import. `CategorizeResponse` is now `fromMemory / fromRules / unmatched` (was
-`fromModel / merchantsQueried`).
+FEE` is spent), then **transfers** (`AUTOPAY`, `AUTO PAY` and `ONLINE PAYMENT` say how something was
+paid, so they give way to a bill a later rule knows, "TMOBILE AUTO PAY", unless the description
+mentions a card; a biller no rule knows still reads as a transfer), then subscriptions → dining
+(`UBER EATS`) → transport (`UBER`) → groceries → travel → utilities → rent → healthcare →
+entertainment → personal care → education → shopping last (`AMAZON PRIME` is a subscription, plain
+`AMAZON` shopping). A credit that isn't a transfer is `Income`. An unmatched debit stays **null**,
+never "Other" — the user categorizing it is what teaches memory. A rule naming a built-in that's
+been renamed or deleted is skipped. Rule hits are written with `category_source = 'rule'` (V23
+widened the CHECK; see below) and are **not** written to merchant memory, so memory stays "what the
+user taught" and a rule fix reaches every later import. `CategorizeResponse` is now `fromMemory /
+fromRules / unmatched` (was `fromModel / merchantsQueried`).
 
-> `ForecastService` keeps the old `PredictionsPayload` shape so the cache, CSV exports and
-> Dashboard needed no change. Per category, over the newest `WINDOW` (6) months *with any spend*
-> (a whole-month gap is an import gap, skipped; a month the category alone missed is a real 0):
-> forecast = mean(last 3) when there are < 4 months, else the average of mean(last 3) and the
-> least-squares point for next month **clamped to [0.5×, 1.5×] mean(last 3)** — the old prompt's
-> "smooth out one-off spikes", made explicit. Trend = slope / window mean beyond ±5%; confidence =
-> coefficient of variation (≤0.25 with 6 months → high, ≤0.5 → medium, else low; < 3 months is
-> always low). Categories with no spend in the window are dropped. Suggestions (max 4, one per
-> category, biggest saving first): fees in full; a category whose last-3 average beats its earlier
-> average by >15% and ≥ $10 → back to the earlier level; 15% trims of discretionary categories
-> (Dining, Shopping, Entertainment, Subscriptions, Personal Care, Travel). Rent and fees are never
-> "trimmed". Known weakness: a category alternating high/low months can read as mildly rising if
-> the last three happen to hold more of the highs. All money in text uses `NumberFormat` for the
-> account currency with no decimals.
+> `ForecastService` keeps the old `PredictionsPayload` shape so the cache, CSV exports and Dashboard
+> needed no change. Per category, over the newest `WINDOW` (6) months *with any spend* (a
+> whole-month gap is an import gap, skipped, and so is a month only partly on record; a month the
+> category alone missed is a real 0): forecast = mean(last 3) when there are < 4 months, else the
+> average of mean(last 3) and the least-squares point for next month **clamped to [0.5×, 1.5×]
+> mean(last 3)** — the old prompt's "smooth out one-off spikes", made explicit. Trend = slope /
+> window mean beyond ±5%; confidence = coefficient of variation (≤0.25 with 6 months → high, ≤0.5 →
+> medium, else low; < 3 months is always low). Categories with no spend in the window are dropped.
+> Suggestions (max 4, one per category, biggest saving first): fees in full; a category whose last-3
+> average beats its earlier average by >15% and ≥ $10 → back to the earlier level; 15% trims of
+> discretionary categories (Dining, Shopping, Entertainment, Subscriptions, Personal Care, Travel).
+> Rent and fees are never "trimmed". Known weakness: a category alternating high/low months can read
+> as mildly rising if the last three happen to hold more of the highs. All money in text uses
+> `NumberFormat` for the account currency with no decimals.
 
 > **V23 rebuilt `transactions`** (SQLite can't alter a CHECK) to allow `'rule'`, copying every
 > column explicitly — including `split_share`/`split_note`, added by ALTER since V5's rebuild — and
@@ -784,8 +815,10 @@ types for a single-user local app. Revisit if categories grow more structure.
 **Amounts are stored unsigned; direction lives in `type`.** A negative amount would corrupt
 every total that sums the column, which is why the edit endpoint rejects one.
 
-**Date presets anchor to the most recent transaction, not today.** Statements are imported after
-the fact, so "last 3 months" from today shows nothing for data ending a few months back.
+**Date presets anchor to the most recent transaction, not today.** Statements are imported after the
+fact, so "last 3 months" from today shows nothing for data ending a few months back. They follow
+that transaction too (`followAnchor`): left ending on the old day, "Last 3 months" hid exactly what
+had just been imported. Dates picked by hand stay put.
 
 **Forecasts ignore the date filter.** A projection from a narrow window would be worse, and the
 prediction cache is one row per account, not keyed by range.
@@ -880,12 +913,15 @@ and a non-zero exit with no password.
 > a file, so anything not rolled back leaks into whichever test asserts on it next. `AuthGateTest`
 > broke `BudgetControllerTest` this way before the annotation was added.
 
-**Login lockouts are tracked per caller address, in memory, not in the database.** One account
-means one thing to guess, so `LoginAttemptLimiter` locks a caller out after
-`app.auth.max-attempts` consecutive wrong passwords, for `app.auth.lockout-minutes`. Per-address
-rather than global, so guessing from one network never blocks the owner signing in from another.
-In-memory rather than persisted: a restart already drops every other piece of session state, and
-a table plus a cleanup job would be solving a problem that already resets itself for free.
+**Login lockouts are tracked per caller address, in memory, not in the database.** One account means
+one thing to guess, so `LoginAttemptLimiter` locks a caller out after `app.auth.max-attempts`
+consecutive wrong passwords, for `app.auth.lockout-minutes`. Per-address rather than global, so
+guessing from one network never blocks the owner signing in from another. In-memory rather than
+persisted: a restart already drops every other piece of session state, and a table plus a cleanup
+job would be solving a problem that already resets itself for free. An attempt counts as wrong from
+the moment it starts (`begin`), in one step with the check of the count, until the password turns
+out right: checking one is slow on purpose, and counting afterwards let 60 guesses sent at once all
+be tried.
 
 > `LoginAttemptLimiter` takes a `Clock` via a package-private constructor specifically so
 > `LoginAttemptLimiterTest` can advance time without a real sleep to prove a lockout expires.
@@ -1143,6 +1179,10 @@ computing an expected value relative to whatever day the suite happens to run on
 > makes with `YearMonth.now()`). `systemUTC()` here could read as tomorrow or yesterday depending
 > on where the server runs relative to the user.
 
+> A date more than a century off is no projection (`Projections.dateAfter` returns null): a dollar
+> saved toward ten thousand gave the year 35000, which the client can't read. PATCH with
+> `target_date` null or blank takes the deadline off; leaving the key out leaves it alone.
+
 **The pace calculation measures from the first contribution ever logged, not a trailing window.**
 Unlike `StatsService.computeMonthlyCategorySeries`'s three-month moving average, which has months
 of transaction history to smooth over, a goal typically has a handful of contributions total —
@@ -1344,12 +1384,14 @@ once — no uppercasing convention to remember and apply consistently, unlike me
 NOCASE`, since that check isn't declared on the column). The casing of whichever spelling was used
 first is what sticks, since `ON CONFLICT ... DO NOTHING` leaves the existing row untouched.
 
-**Untagging doesn't delete the tag; only `DELETE /api/tags/{name}` does.**
-`TagRepository.removeTag` removes one `transaction_tags` row and leaves `tags` alone, so a tag with
-zero current uses still appears in the filter dropdown and autocomplete — the same "flagged but
-now unused" state `recurring_overrides` accepts (see above) rather than silently vanishing and
-reappearing under a fresh row if reused later. Actually deleting a tag everywhere is a distinct,
-explicit action from Manage, mirroring "Forget all" for merchant memory.
+**Untagging doesn't delete the tag; only `DELETE /api/tags?name=` does.** `TagRepository.removeTag`
+removes one `transaction_tags` row and leaves `tags` alone, so a tag with zero current uses still
+appears in the filter dropdown and autocomplete — the same "flagged but now unused" state
+`recurring_overrides` accepts (see above) rather than silently vanishing and reappearing under a
+fresh row if reused later. Actually deleting a tag everywhere is a distinct, explicit action from
+Manage, mirroring "Forget all" for merchant memory, and takes the tag out of saved filters. Both
+deletes take the name as a parameter, not in the path: one with a slash, `%` or `;` in it, or that's
+just `.`, can't travel there (Tomcat and Spring's firewall refuse it), and could never be removed.
 
 **A filter preset's name is `COLLATE NOCASE`, same convention as `tags.name`.** Both are natural
 keys where a user retyping an existing name (different casing or not) should replace, not
@@ -1373,19 +1415,25 @@ a redundant view onto the same seven-or-so rows a person is likely to ever save.
 
 **Deleting an account clears its id from any preset that referenced it, rather than deleting the
 preset.** `AccountController.delete` calls `filterPresetRepository.clearAccountReference(id)`
-alongside the existing `accountBalanceRepository.deleteByAccountId(id)` — no foreign keys exist
-in this schema, so both are explicit application-layer cleanup. A preset losing its account
-becomes an "all accounts" preset rather than vanishing outright, since its category/tag/search
-fields are still meaningful with no account attached.
+alongside the existing `accountBalanceRepository.deleteByAccountId(id)` — no foreign keys exist in
+this schema, so both are explicit application-layer cleanup. Its challenges go too: left watching an
+account with nothing in it, they counted as kept. And it's refused when it has transactions in
+another currency than the default account, where they'd go: amounts carry no currency, so €400 would
+become $400. A preset losing its account becomes an "all accounts" preset rather than vanishing
+outright, since its category/tag/search fields are still meaningful with no account attached.
 
 **Adding filter presets bumped `BackupData.CURRENT_VERSION` again, 4 to 5, same reasoning as
 every prior bump.** A version-4 file has no `filterPresets` field and there's still no upgrade
 path between backup versions — see the goals (1→2) and tags (2→3) bumps above.
 
-**Budgets are keyed by category name, so category edits must cascade.** `CategoryRepository`
-owns that: `rename` carries the budget (and merchant memory) across, `deleteAndReassign` drops
-the budget rather than folding it into the fallback category. Anything else that starts storing
-a category name belongs in those two methods too.
+**Categories are named as text everywhere, so category edits must cascade.**
+`CategoryRepository.REFERENCES` lists every column that holds a name; `rename`, `deleteAndReassign`
+and `inUse` all go by it, so anything new that stores one belongs there. Saved filters and a
+transfer pair's previous categories were missing once: a renamed category's filter matched nothing.
+A delete drops the budget and challenges rather than folding them into the fallback, which is the
+built-in category of the same kind (Transfer, Income or Other) -- into "Other", a transfer
+category's rows would have turned into spending. `CategoryController.watchCategory` puts all of it
+in one History entry, so a new column needs a watch there too.
 
 **A category group is a flat label on the category row, not a parent-category relationship.**
 `categories.group_name` is a plain nullable `TEXT` column, not a self-referential `parent_id` —
@@ -1488,6 +1536,10 @@ number. The additive form was chosen because it needs no extra state threaded th
 into" a future month fall out for free — a negative contribution added is just subtraction,
 requiring no separate code path from the underspend case.
 
+> It also means a limit can be zero or less. `percentUsed` is 100 then, not a negative or infinite
+> share, and `status` compares the amounts themselves, to the cent: a month whose carried overspend
+> ate the whole target read as "under".
+
 **Rollover composes with escalation with no code aware of both at once.** Each historical month's
 own contribution calls `effectiveLimit(budget, thatMonth)`, which already resolves that month's
 own escalated base if a schedule is active — rollover never computes an escalation-free number
@@ -1512,15 +1564,17 @@ client to get out of sync with, so there was never a way for it to lose track of
 in the first place.
 
 **A budget's `period` reuses the shared anchor month rather than giving weekly/quarterly budgets
-their own "which week" or "which quarter" control.** The page only ever had one "which month"
-input; adding a second, period-specific navigator for a handful of non-monthly budgets would be a
-new piece of UI (and a new query parameter) for a feature that doesn't need one. Instead
+their own "which week" or "which quarter" control.** The page only ever had one "which month" input;
+adding a second, period-specific navigator for a handful of non-monthly budgets would be a new piece
+of UI (and a new query parameter) for a feature that doesn't need one. Instead
 `BudgetService.periodRange` derives a weekly or quarterly budget's actual measured range from the
 *same* anchor month every monthly budget already resolves — the ISO week containing that month's
-last day, or the calendar quarter containing the month itself — so every budget on the page still
-moves together when the one shared control changes, and `resolveMonth` needed no changes at all.
-`BudgetProgress.periodStart`/`periodEnd` carry the resolved range back to the frontend precisely so
-it doesn't have to duplicate that date math client-side to label a weekly or quarterly row.
+last day (or the last day on record, in the month the record ends in: with nothing after the 10th,
+the week of the 31st called every weekly budget untouched), or the calendar quarter containing the
+month itself — so every budget on the page still moves together when the one shared control changes,
+and `resolveMonth` needed no changes at all. `BudgetProgress.periodStart`/`periodEnd` carry the
+resolved range back to the frontend precisely so it doesn't have to duplicate that date math
+client-side to label a weekly or quarterly row.
 
 > `spendByRange` (a `Map<DateRange, Map<String, Double>>`, scoped to one `progress()` call) sits
 > alongside the existing `spendByMonth` rollover-history memo rather than replacing it — they
@@ -1550,6 +1604,10 @@ there's no honest single number a monthly-shaped total could add it in as. Every
 its own `BudgetProgress` row and its own progress bar; the `if (monthly)` guard around the two
 running totals in `BudgetService.progress` is the only place a non-monthly budget is treated any
 differently from a monthly one for arithmetic purposes.
+
+**`/budgets` answers with the saved targets even when it can't measure them.** Accounts in different
+currencies have no one spend to set a target against, so `budgets` is empty then; `saved` lists the
+targets regardless, or the Manage page said "No budget" beside a category that has one.
 
 **`BudgetRepository.upsert` kept its original seven-argument signature as an overload rather than
 adding `period` as an eighth positional argument everywhere.** `BudgetControllerTest` and
@@ -1796,11 +1854,13 @@ handle "no trend yet" the same way without either needing its own re-derivation 
 > means the projected date can land up to half a day off a mathematically exact crossing, which is
 > immaterial at the resolution ("around this date") the feature is honest about giving anyway.
 
-> Achieved and projectable are computed independently, not as an if/else off one boolean.
-> `achieved = currentTotal >= target`; `projectedDate` is only attempted `!achieved && slope > 0`.
-> A flat or declining trend while still short of the target correctly reports `achieved=false` and
-> `projectedDate=null` together -- "not there, and not heading there either" -- rather than forcing
-> the two fields into an artificial either/or that would have no honest value for that case.
+> Achieved and projectable are computed independently, not as an if/else off one boolean. `achieved
+> = currentTotal >= target`; `projectedDate` is only attempted `!achieved && slope > 0`. The line
+> can already be past the target while the balance isn't (a car bought last week), which put the
+> date in the past; then it goes from today's balance at the line's rate. A flat or declining trend
+> while still short of the target correctly reports `achieved=false` and `projectedDate=null`
+> together -- "not there, and not heading there either" -- rather than forcing the two fields into
+> an artificial either/or that would have no honest value for that case.
 
 **The net worth target is included in the backup (bumping `BackupData.CURRENT_VERSION` 6 → 7),
 unlike `predictions_cache`.** A target is something the user typed in on purpose, not a cache of
@@ -1902,6 +1962,33 @@ touched; a BOM is a text-encoding artifact and never appears in an `.xlsx` cell.
 > targets) and the original category source. Re-uploading an export into the account it came
 > from imports nothing new, because duplicate detection skips every row.
 
+**A statement's dates and amounts are read with the whole file in view, because one row can't say
+what it means.** `StatementDates.forFile`: `03/04/2026` is 3 April if any date in the file has a
+first number over 12, March 4 if any has a second one; a file that shows neither (or both) goes by
+the account's currency -- month first for USD, CAD and PHP, day first for the rest, and for dots
+always. A date that doesn't exist is unreadable, never stored. `StatementAmounts.forFile`: when a
+file marks its credits ("500.00 CR") and nothing else, the bare amounts are money out. An amount it
+can't make sense of is null, not a guess. `StatementText` decodes UTF-16 (with its mark), else
+strict UTF-8, else Windows-1252, for CSV and OFX alike. Excel cells are read as numbers, not as
+displayed ("12.50" in a "0" format was 13), and formulas are worked out. Rows left out are counted
+(`UploadResponse.unreadable`). An archived account is refused, as everything else hides it. Still
+not read: title lines above the header, `;` as the separator (both end in the column form), and an
+amount beside a separate DR/CR column.
+
+> **V35 puts right what the old reader stored**, on the first start after upgrading: it took every
+> numeric date month first, so 25/12/2026 became 2026-25-12 -- a month SQLite and `LocalDate` don't
+> know, which broke whole pages -- and 03/12/2026 beside it quietly became 12 March. A date that
+> can't exist is always turned; the rest of its import only when all of it makes sense turned. It
+> reads History too, for rows deleted since and dates corrected by hand (never touched), and turns
+> History's own copies and the dates of linked repayments, or an old Undo would bring the wrong ones
+> back. `BackupService.restore` runs the same script, for backups older than it. An import whose
+> dates are all 12 or lower can't be told from a month-first one and stays as it is.
+> `MisreadDatesRepairTest` and `DayFirstDatesMigrationTest` cover it.
+
+**An import is saved whole or not at all, in one transaction.** `insertBatch` and `categorizeAll`
+used to commit row by row: 5,000 rows took 9 seconds to save and 8 more to categorize (now 0.06 and
+0.3), and a failure half-way left half a statement behind with nothing to undo it by.
+
 ---
 
 ## Testing
@@ -1984,6 +2071,13 @@ with nightly backups to the owner's PC; recovery is "new VM, restore newest back
 > Verified live: without it a second client is locked out too (429); with it only the guessing
 > client is; through the real Caddy stack a forged `X-Forwarded-For` doesn't escape the lockout,
 > and responses carry `Secure` cookies, HSTS, `nosniff` and `X-Frame-Options: DENY`.
+
+> **The root `compose.yaml` takes `APP_PASSWORD` and `TZ` from the shell through
+> `deploy/from-shell.env`, not `environment:`.** A bare name under `environment:` that isn't set in
+> the shell *removes* what `env_file` gave, so a password put in `server-springboot/.env`, as
+> documented, never arrived. A bare name inside an env file is passed on when set and left alone
+> when not; listed after `.env`, the shell wins. `TZ` matters because "today" (due dates,
+> challenges, alerts) is the server's: on UTC the day starts at 5:30 a.m. in India.
 
 > **`setup.sh` inserts the 80/443 ACCEPT rules above the image's REJECT rule** (Oracle's Ubuntu
 > images reject all but SSH in iptables, in addition to the cloud security list — both must be

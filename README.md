@@ -35,12 +35,14 @@ This is the whole pipeline, start to finish.
 
 **1. Parse the file.** The uploaded CSV or Excel file is read and the columns are worked out by
 name — `Date` / `Transaction Date` / `Posted Date` all count as the date column, and so on. It
-handles the common awkward cases: US and ISO date formats, currency symbols and thousands
-separators, accounting-style negatives like `(99.99)`, and statements that use separate *Debit*
-and *Credit* columns instead of one signed *Amount*. Rows it can't read are skipped rather than
-failing the whole import. If the file's headers are too unusual to guess at all — a statement in
-another language, say — the upload comes back asking you to match each column by hand instead of
-just refusing the file.
+handles the common awkward cases: currency symbols and thousands separators, accounting-style
+negatives like `(99.99)`, amounts marked `CR` or `DR`, European decimals (`1.234,56`), and
+statements that use separate *Debit* and *Credit* columns instead of one signed *Amount*. Dates can
+be US, day-first or ISO: `03/04/2026` is March in the US and April almost everywhere else, so one
+`25/12/2026` anywhere in the file settles the rest, and a file without one goes by the account's
+currency. Rows it can't read are left out and counted, rather than failing the whole import. If the
+file's headers are too unusual to guess at all — a statement in another language, say — the upload
+comes back asking you to match each column by hand instead of just refusing the file.
 
 **2. Skip anything already imported.** Each row gets a fingerprint of account + date +
 description + amount + direction. The importer compares *counts* rather than rejecting exact
@@ -71,12 +73,13 @@ the app something the rules didn't know.
 baselines: a straight-line trend and a three-month moving average. Anything marked as income or
 a transfer is excluded, so moving money between your own accounts doesn't look like spending.
 
-**6. Predict and advise.** From those numbers the app forecasts next month per category — the
-recent three-month average blended with the trend line, with the trend capped so one big month
-can't swing it — and marks each as rising, falling or steady, with a confidence based on how
-regular the history is. It then suggests where to cut back: avoidable fees, categories that have
-been climbing, and trims to discretionary spending like eating out and shopping. Every sentence
-quotes the figures it came from, and the same history always gives the same answer.
+**6. Predict and advise.** From those numbers the app forecasts next month per category — the recent
+three-month average blended with the trend line, with the trend capped so one big month can't swing
+it, and a month only partly imported so far left out — and marks each as rising, falling or steady,
+with a confidence based on how regular the history is. It then suggests where to cut back: avoidable
+fees, categories that have been climbing, and trims to discretionary spending like eating out and
+shopping. Every sentence quotes the figures it came from, and the same history always gives the same
+answer.
 
 **7. Spot what's recurring.** Separately, charges are grouped by merchant and checked for a steady
 rhythm *and* a steady amount. Both are required, which is what keeps your weekly grocery run out
@@ -186,8 +189,8 @@ server-springboot/          Spring Boot backend
     repository/             Database access
     model/ dto/             Data shapes
   src/main/resources/
-    db/migration/           Versioned schema migrations (V1–V30)
-  src/test/                 760 tests
+    db/migration/           Versioned schema migrations (V1–V35)
+  src/test/                 971 tests
   pom.xml                   The `frontend` profile builds the client into the jar
 
 Dockerfile                  Multi-stage build producing the single deployable image
@@ -277,10 +280,10 @@ All endpoints live under `/api`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/upload` | Import a statement — `.csv`, `.xlsx`, or `.ofx`/`.qfx`/`.qbo` (`?accountId=`, `?skipDuplicates=`); 422 with the file's headers if a spreadsheet's columns can't be auto-detected, taking an explicit mapping to retry |
+| `POST` | `/upload` | Import a statement — `.csv`, `.xlsx`, or `.ofx`/`.qfx`/`.qbo` (`?accountId=`, `?skipDuplicates=`); `unreadable` counts the rows left out; 422 with the file's headers if a spreadsheet's columns can't be auto-detected, taking an explicit mapping to retry |
 | `GET` | `/transactions` | List transactions (filter by category, month, account, tag, and `search` -- text, or an amount: `42.50`, `>200`, `<20`, `10-50`) |
 | `PATCH` | `/transactions/{id}` | Change a category (also teaches merchant memory), set/clear a split, or set/clear your own `note` |
-| `POST` `DELETE` | `/transactions/{id}/tags` `/transactions/{id}/tags/{name}` | Tag or untag a transaction, creating the tag if new |
+| `POST` `DELETE` | `/transactions/{id}/tags` | Tag a transaction, creating the tag if new, or untag it (`DELETE …/tags?name=`) |
 | `GET` `POST` `DELETE` | `/transactions/{id}/receipt` | View, attach, or remove a transaction's receipt image or PDF |
 | `PATCH` `POST` | `/transactions/bulk-category` `/transactions/bulk-tags` | Categorize or tag several transactions in one request |
 | `GET` | `/transactions/uncategorized-merchants` | Uncategorized transactions grouped by merchant (and currency), most first, with the ids to answer each group via `bulk-category` |
@@ -290,7 +293,7 @@ All endpoints live under `/api`.
 | `POST` | `/categorize` | Categorize anything uncategorized; `batchId` (an upload's id) also reports that upload's own counts, and how many earlier rows were categorized in passing |
 | `GET` | `/summary` | Category totals, monthly totals, per-category trends |
 | `GET` | `/category-detail` | One category for the active range and account — total, share, monthly trend, change vs. the period before, top merchants, latest transactions (`category`, required) |
-| `GET` | `/daily-spend` | Spend per day in range (only days with spend), for the Dashboard's calendar |
+| `GET` | `/daily-spend` | Spend per day in range (only days with spend), for the Dashboard's calendar; `recordFrom` and `recordTo` are the first and last day on record |
 | `GET` | `/money-flow` | Income per income category and spend per category (with its group) for the active range, and what was saved or overspent |
 | `GET` | `/accounts/freshness` | Per active account: newest imported transaction and logged balance, and whether a statement or balance is due (nothing newer than 35 days) |
 | `GET` | `/cash-flow` | Each account's balance projected forward from its latest logged balance and its recurring money in and out (`horizonDays`, 7–120, default 60) |
@@ -304,12 +307,12 @@ All endpoints live under `/api`.
 | `GET` `POST` `DELETE` | `/recurring/overrides` | Flag a merchant "cancel" or "exclude", list flags, or clear one |
 | `GET` | `/predictions` | Last saved forecast |
 | `POST` | `/predictions/refresh` | Generate a new forecast |
-| `GET` `POST` `DELETE` | `/budgets` | Weekly, monthly, or quarterly targets per category, with spend against them; auto-increase and rollover are monthly-only |
-| `GET` `POST` `PATCH` `DELETE` | `/goals` | Savings goals, measured against logged contributions |
+| `GET` `POST` `DELETE` | `/budgets` | Weekly, monthly, or quarterly targets per category, with spend against them; auto-increase and rollover are monthly-only. `saved` lists the targets alone, which is all there is across accounts in different currencies |
+| `GET` `POST` `PATCH` `DELETE` | `/goals` | Savings goals, measured against logged contributions; `PATCH` with a null `target_date` takes the deadline off |
 | `GET` `POST` `DELETE` | `/goals/{id}/contributions` | A goal's contribution history; log or remove one |
 | `POST` | `/goals/contributions/split` | Log one contribution split across several goals at once |
 | `GET` | `/goals/funding` | A suggested monthly contribution per open goal, checked against average monthly surplus |
-| `GET` `DELETE` | `/tags` `/tags/{name}` | Every tag with its usage count, or delete one everywhere it's applied |
+| `GET` `DELETE` | `/tags` | Every tag with its usage count, or delete one everywhere it's applied (`DELETE /tags?name=`) |
 | `GET` | `/export/transactions.csv` | Download transactions, filters and all — including each one's split share and note |
 | `GET` | `/export/categories.csv` | Download spend per category |
 | `GET` | `/export/monthly.csv` | Download spend per month |
@@ -529,14 +532,15 @@ schedule actually began rather than restarting every time someone touches the ta
 **A budget's period can be weekly or quarterly instead of monthly, with escalation and rollover
 staying monthly-only.** Every budget on the page still shares one anchor month — there's only one
 "which month" control — but a weekly budget measures the Monday-to-Sunday week containing that
-month's last day, and a quarterly one measures the calendar quarter containing it, so both still
-move in step when the anchor changes rather than tracking today's date on their own. Escalation
-and rollover are both defined in whole months, so neither has a sensible meaning against a week or
-a quarter; the server refuses to combine either with a non-monthly period rather than silently
-ignoring it. A week's or a quarter's own target also isn't the same unit as "this month," so the
-page's combined total only adds up budgets that actually share the measured month — a weekly or
-quarterly budget still gets its own row and its own progress bar, just left out of that sum, the
-same reasoning a mixed-currency "all accounts" total is refused rather than summed.
+month's last day (or your newest transaction, in the month that one is in: the week of the 31st says
+nothing when the statement ends on the 10th), and a quarterly one measures the calendar quarter
+containing it, so both still move in step when the anchor changes rather than tracking today's date
+on their own. Escalation and rollover are both defined in whole months, so neither has a sensible
+meaning against a week or a quarter; the server refuses to combine either with a non-monthly period
+rather than silently ignoring it. A week's or a quarter's own target also isn't the same unit as
+"this month," so the page's combined total only adds up budgets that actually share the measured
+month — a weekly or quarterly budget still gets its own row and its own progress bar, just left out
+of that sum, the same reasoning a mixed-currency "all accounts" total is refused rather than summed.
 
 **A budget can roll unused amounts (or overspend) into the next month, computed the same
 on-read way escalation is.** Turning rollover on adds nothing to configure beyond "since when" —
@@ -712,17 +716,18 @@ none was set, the projection is just informational.
 
 **Funding suggestions pay for deadlines first and never shrink them to fit.** The Goals page's
 funding plan works out what each goal with a target date needs per month — what's left divided by
-the months until the deadline, or all of it at once if the deadline is this month or already past
-— and sets the total against your average monthly surplus: income minus spend over the newest
-three months that have any transactions. If the surplus covers it, what's left over is split
-evenly across the goals with no date, each with an estimated finish. If it doesn't, the plan says
-how much short you are each month rather than quietly scaling every deadline down, and the
-undated goals get nothing until there's room. Months with no transactions at all are skipped, not
-counted as zero — a gap in what was imported isn't a month where nothing was earned. Each goal
-currency gets its own plan against only its own accounts' surplus, the same "never mix
-currencies" rule as everywhere else. **Apply plan** copies the suggested amounts into the
-split-contribution form rather than logging them straight away — what you actually put aside
-rarely matches a suggestion to the cent, so you review and adjust before anything is recorded.
+the months until the deadline, or all of it at once if the deadline is this month or already past —
+and sets the total against your average monthly surplus: income minus spend over the newest three
+months that are fully on record. If the surplus covers it, what's left over is split evenly across
+the goals with no date, each with an estimated finish. If it doesn't, the plan says how much short
+you are each month rather than quietly scaling every deadline down, and the undated goals get
+nothing until there's room. Months with no transactions at all are skipped, not counted as zero — a
+gap in what was imported isn't a month where nothing was earned — and a month only partly imported
+so far waits until it's whole, unless it's all there is. Each goal currency gets its own plan
+against only its own accounts' surplus, the same "never mix currencies" rule as everywhere else.
+**Apply plan** copies the suggested amounts into the split-contribution form rather than logging
+them straight away — what you actually put aside rarely matches a suggestion to the cent, so you
+review and adjust before anything is recorded.
 
 **A tag name is case-insensitive, so retyping it never creates a near-duplicate.** "Business Trip"
 and "business trip" resolve to the same tag — the `tags.name` column is declared `COLLATE NOCASE`,
@@ -825,23 +830,25 @@ out, so it's the unusual repeat that stands out. **Show these** lists the charge
 is one to raise with the merchant or your bank. They're in the header's alerts menu too, as "N
 possible double charges", which opens Transactions with the review already open.
 
-**Recent changes can be undone.** **Manage → History** lists what's been done to your transactions
-— editing one, recategorizing (including a whole merchant from the review queue), deleting,
+**Recent changes can be undone.** **Manage → History** lists what's been done to your transactions —
+editing one, recategorizing (including a whole merchant from the review queue), deleting,
 re-applying keyword rules, importing a statement — newest first, each with **Undo**. Undo puts rows
 back exactly as they were, a deleted one with its original id so its tags reattach, and unlearns
 what a category correction taught merchant memory. It never overwrites something you've changed
 again since: those rows are left alone and counted. Undoing an import removes what it added. A
-deleted transaction's receipt can't come back, and the entry says so beforehand. The newest 200
-changes are kept; a reset or a backup restore clears the list. Changes on the Manage page are
-there too: adding, renaming, recoloring or deleting a category (a rename or delete is one entry
-covering everything it touched — the category's transactions, budget, keyword rules and memory),
-setting or removing a budget, adding or deleting a keyword rule, merchant memory rules (one,
-forgetting all, an import), and merchant names. Each of those also shows "Done — **Undo**" in a
-note pinned to the bottom of the screen, so the change you just made can be taken back without
-scrolling down to History. (Adding a keyword rule that immediately categorized transactions is the
-exception: Undo would remove the rule but not those categories, so it's left to History.) You don't have to go to Manage for
-the latest one: recategorizing, editing or deleting on the Transactions page, answering the
-uncategorized review, and importing a statement each show "Done — **Undo**" right where you did it.
+deleted transaction's receipt can't come back, and the entry says so beforehand. Neither can a
+category or an account deleted since: the transaction returns uncategorized, or to the default
+account. The newest 200 changes are kept; a reset or a backup restore clears the list. Changes on
+the Manage page are there too: adding, renaming, recoloring or deleting a category (a rename or
+delete is one entry covering everything it touched — the category's transactions, budget, keyword
+rules and memory), setting or removing a budget, adding or deleting a keyword rule, merchant memory
+rules (one, forgetting all, an import), and merchant names. Each of those, and re-applying your
+rules, also shows "Done — **Undo**" in a note pinned to the bottom of the screen, so the change you
+just made can be taken back without scrolling down to History. (Adding a keyword rule that
+immediately categorized transactions is the exception: Undo would remove the rule but not those
+categories, so it's left to History.) You don't have to go to Manage for the latest one:
+recategorizing, editing or deleting on the Transactions page, answering the uncategorized review,
+and importing a statement each show "Done — **Undo**" right where you did it.
 
 **Top merchants and the year in review count a chain as one place.** Both group spend by the
 same cleaned-up merchant name merchant memory uses, so `WHOLE FOODS MARKET #101` and `#202` are
@@ -978,7 +985,7 @@ cd client && npm run lint && npm run build
 docker build -t spending-analyzer .
 ```
 
-**Tests (760).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
+**Tests (971).** Most cover pure logic and run in milliseconds: the duplicate counting rules, the
 file-parsing edge cases, merchant name cleanup, and recurring detection — including the negative
 cases that keep groceries and coffee *out* of the recurring list. A smoke test boots the whole
 application with no configuration at all, which is how CI runs it, and catches broken wiring or a failed
@@ -1055,6 +1062,10 @@ Nothing open right now — see Done below.
 
 ### Done
 
+- ~~Statements the way banks write them~~ — day-first dates, currency symbols, `CR`/`DR` marks,
+  European decimals, Excel dates and formulas, and files that aren't UTF-8 are read as the bank
+  meant them; the import summary says how many rows it couldn't read. Earlier imports whose dates
+  show they were read the wrong way around are put right on the next start
 - ~~Repayment history~~ — Manage → Repayments lists every payment recorded as money paid back, settled
   splits included, each with Undo; one that covered several splits is one entry, undone whole
 - ~~Settle up by person~~ — someone named in two or more open splits gets a row on the Owed card
