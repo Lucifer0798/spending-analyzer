@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Measures each goal against what has actually been logged toward it. */
@@ -66,8 +67,7 @@ public class GoalService {
             if (t.firstContributionDate() != null) {
                 if (!achieved && monthlyPace > 0) {
                     double remaining = goal.targetAmount() - t.sum();
-                    long daysToGo = Math.round((remaining / monthlyPace) * AVG_DAYS_PER_MONTH);
-                    projectedDate = today.plusDays(daysToGo).toString();
+                    projectedDate = Projections.dateAfter(today, (remaining / monthlyPace) * AVG_DAYS_PER_MONTH);
                 }
             }
 
@@ -157,7 +157,7 @@ public class GoalService {
             } else if (undatedShare != null) {
                 suggested = Money.round2(undatedShare);
                 basis = "surplus";
-                projected = today.plusDays(Math.round((remaining / undatedShare) * AVG_DAYS_PER_MONTH)).toString();
+                projected = Projections.dateAfter(today, (remaining / undatedShare) * AVG_DAYS_PER_MONTH);
             } else {
                 suggested = null;
                 basis = "unfunded";
@@ -184,7 +184,9 @@ public class GoalService {
      * Average monthly income minus spend across every account in {@code currency}, over the most
      * recent {@link #SURPLUS_MONTHS} months that have any transactions at all -- a month with no
      * data is a gap in what was imported, not a month where nothing was earned or spent, so it
-     * isn't averaged in as zero. Null when the currency has no transactions.
+     * isn't averaged in as zero. Nor is a month only partly on record averaged in, while there's a
+     * whole one: it may hold the salary but not the rent yet. Null when the currency has no
+     * transactions.
      */
     private Surplus surplus(String currency) {
         TreeMap<String, Double> byMonth = new TreeMap<>();
@@ -195,6 +197,9 @@ public class GoalService {
             byMonth.merge(spend.month(), -spend.total(), Double::sum);
         }
         if (byMonth.isEmpty()) return null;
+
+        Set<String> partial = stats.partialMonths(null, currency);
+        if (!partial.containsAll(byMonth.keySet())) byMonth.keySet().removeAll(partial);
 
         List<Double> recent = new ArrayList<>(byMonth.descendingMap().values())
                 .subList(0, Math.min(SURPLUS_MONTHS, byMonth.size()));

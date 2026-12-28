@@ -43,7 +43,7 @@ class GoalRepositoryTest {
     void updatesOnlySuppliedFields() {
         Goal saved = repository.create("Vacation", 2000.0, "2026-08-01", "USD");
 
-        boolean updated = repository.update(saved.id(), null, 2500.0, null);
+        boolean updated = repository.update(saved.id(), null, 2500.0, null, false);
 
         assertThat(updated).isTrue();
         Goal reloaded = repository.findById(saved.id()).orElseThrow();
@@ -57,7 +57,7 @@ class GoalRepositoryTest {
     void updateWithNothingSuppliedDoesNothing() {
         Goal saved = repository.create("Vacation", 2000.0, null, "USD");
 
-        assertThat(repository.update(saved.id(), null, null, null)).isFalse();
+        assertThat(repository.update(saved.id(), null, null, null, false)).isFalse();
     }
 
     @Test

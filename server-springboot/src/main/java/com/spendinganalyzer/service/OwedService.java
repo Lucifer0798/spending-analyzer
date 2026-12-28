@@ -55,6 +55,17 @@ public class OwedService {
             "each", "between", "paid", "pay", "pays", "back", "from", "our", "his", "her", "their", "them",
             "they", "you", "rest", "share", "shares", "dinner", "lunch", "rent", "trip", "bill", "who", "what",
             "third", "thirds", "quarter", "all", "one", "two", "three", "four", "five", "of", "to");
+    /**
+     * When it was, which a note mentions as often as who: "Dinner in November with Jo". Left out are
+     * the ones that are names as well -- April, May, June, Jan.
+     */
+    private static final Set<String> TIMES = Set.of(
+            "january", "february", "march", "july", "august", "september", "october", "november", "december",
+            "feb", "apr", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+            "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+            "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+            "today", "yesterday", "tonight", "morning", "evening", "night", "weekend", "week", "month", "year",
+            "last", "next", "this", "since", "until", "before", "after");
     private static final Pattern WORD = Pattern.compile("[A-Za-z]{3,}");
 
     /**
@@ -362,24 +373,27 @@ public class OwedService {
         Matcher m = WORD.matcher(note);
         while (m.find()) {
             String word = m.group().toLowerCase(Locale.ROOT);
-            if (!NOT_NAMES.contains(word)) names.add(word);
+            if (nameLike(word)) names.add(word);
         }
         Matcher shortName = SHORT_NAME.matcher(note);
         while (shortName.find()) {
             String word = shortName.group().toLowerCase(Locale.ROOT);
-            if (!NOT_SHORT_NAMES.contains(word)) names.add(word);
+            if (nameLike(word)) names.add(word);
         }
         return names;
     }
 
     /** A Title-case word, as names are written: "Jo", "Priya" -- not "JO", not "jo". */
     private static final Pattern TITLE_WORD = Pattern.compile("\\b[A-Z][a-z]+\\b");
-    /** What follows a name at the start of a note: "Sam and Jo", "Sam, Jo", "Sam owes", "Sam's share". */
-    private static final Pattern AFTER_A_LEADING_NAME = Pattern.compile("^(\\s*(,|&)|\\s+(and|owes?|paid|pays)\\b|'s\\b)");
+    /** What follows a name at the start of a note: "Sam and Jo", "Sam, Jo", "Sam/Jo", "Sam owes", "Sam's share". */
+    private static final Pattern AFTER_A_LEADING_NAME = Pattern.compile("^(\\s*[,&+/]|\\s+(and|owes?|paid|pays)\\b|'s\\b)");
+    /** Someone's part, written after their name: "Sam $20", "Sam: half", "Sam (50%)", "Sam the rest". */
+    private static final Pattern PART = Pattern.compile("^\\s*[:(-]?\\s*"
+            + "(\\p{Sc}?\\d[\\d.,/]*|(an? |one )?(half|third|quarter)\\b|(the )?rest\\b|(his|her|their) (half|share|part)\\b)");
 
-    private static boolean nameLike(String titleWord) {
-        String word = titleWord.toLowerCase(Locale.ROOT);
-        return word.length() == 2 ? !NOT_SHORT_NAMES.contains(word) : !NOT_NAMES.contains(word);
+    private static boolean nameLike(String word) {
+        String w = word.toLowerCase(Locale.ROOT);
+        return w.length() == 2 ? !NOT_SHORT_NAMES.contains(w) : !NOT_NAMES.contains(w) && !TIMES.contains(w);
     }
 
     /**
@@ -404,16 +418,27 @@ public class OwedService {
      * The capitalized names in a note that writes them so: every Title-case word past the first
      * that isn't one of the words saying what the split is, and the first word only when what
      * follows it reads like a name -- "Sam and Jo", "Sam, Jo and Al", "Sam owes" -- not "Movie with".
+     * A part does too, if someone else has one: "Sam $20, Jo $10", but not "Tickets 2, Jo".
      */
     private static Set<String> capitalizedNames(String note) {
         Set<String> names = new HashSet<>();
         int first = firstWordStart(note);
+        String firstWithPart = null;
+        boolean anotherWithPart = false;
         Matcher m = TITLE_WORD.matcher(note);
         while (m.find()) {
             if (!nameLike(m.group())) continue;
-            if (m.start() == first && !AFTER_A_LEADING_NAME.matcher(note.substring(m.end())).find()) continue;
-            names.add(m.group().toLowerCase(Locale.ROOT));
+            String name = m.group().toLowerCase(Locale.ROOT);
+            String after = note.substring(m.end());
+            boolean withPart = PART.matcher(after).find();
+            if (m.start() == first && !AFTER_A_LEADING_NAME.matcher(after).find()) {
+                if (withPart) firstWithPart = name;
+                continue;
+            }
+            anotherWithPart |= withPart;
+            names.add(name);
         }
+        if (firstWithPart != null && anotherWithPart) names.add(firstWithPart);
         return names;
     }
 

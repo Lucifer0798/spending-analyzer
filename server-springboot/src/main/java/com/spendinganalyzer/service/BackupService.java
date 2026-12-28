@@ -135,6 +135,8 @@ public class BackupService {
             int splitRepayments
     ) {}
 
+    /** In one transaction, so a change saved halfway through can't leave its pieces out of step with each other. */
+    @Transactional
     public BackupData export() {
         return new BackupData(
                 BackupData.CURRENT_VERSION,

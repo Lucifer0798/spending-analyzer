@@ -296,6 +296,35 @@ class NetWorthServiceTest {
     }
 
     @Test
+    @DisplayName("when the trend passed the target but the balance fell back, the date is from today's balance")
+    void projectionAfterAFall() {
+        targets.upsert(1500.0, null, "USD");
+        balances.upsert(Account.DEFAULT_ID, "2026-01-01", 1000.0);
+        balances.upsert(Account.DEFAULT_ID, "2026-01-11", 1200.0);
+        balances.upsert(Account.DEFAULT_ID, "2026-01-21", 1400.0);
+        balances.upsert(Account.DEFAULT_ID, "2026-01-31", 1600.0);
+        balances.upsert(Account.DEFAULT_ID, "2026-02-10", 1300.0);   // bought something big
+
+        // The line rises 10 a day and stood at 1,500 on 10 February: gone by. 200 to go is 20 days.
+        NetWorthResponse response = serviceOn("2026-03-01").compute();
+
+        assertThat(response.target().achieved()).isFalse();
+        assertThat(response.target().projectedDate()).isEqualTo("2026-03-21");
+    }
+
+    @Test
+    @DisplayName("a target over a century off at this rate projects no date, and doesn't fail")
+    void targetTooFarToProject() {
+        balances.upsert(Account.DEFAULT_ID, "2026-01-01", 1000.0);
+        balances.upsert(Account.DEFAULT_ID, "2026-02-01", 1000.01);
+
+        targets.upsert(1_000_000.0, null, "USD");
+        assertThat(serviceOn("2026-02-15").compute().target().projectedDate()).isNull();
+        targets.upsert(1e15, null, "USD");   // further off than a date can say
+        assertThat(serviceOn("2026-02-15").compute().target().projectedDate()).isNull();
+    }
+
+    @Test
     @DisplayName("a flat trend never projects reaching a target still ahead of it")
     void flatTrendNeverProjectsTargetDate() {
         targets.upsert(5000.0, null, "USD");

@@ -102,6 +102,24 @@ class GoalControllerTest {
     }
 
     @Test
+    @DisplayName("an empty target_date takes the deadline off, and leaving it out keeps it")
+    void removesTheTargetDate() {
+        long id = goals.create("Vacation", 1000.0, "2026-12-31", "USD").id();
+
+        controller.update(id, Map.of("name", "Holiday"));
+        assertThat(goals.findById(id).orElseThrow().targetDate()).isEqualTo("2026-12-31");
+
+        Map<String, Object> noDate = new java.util.HashMap<>();
+        noDate.put("target_date", null);
+        assertThat(controller.update(id, noDate).getStatusCode().value()).isEqualTo(200);
+        assertThat(goals.findById(id).orElseThrow().targetDate()).isNull();
+
+        goals.update(id, null, null, "2027-01-31", false);
+        assertThat(controller.update(id, Map.of("target_date", " ")).getStatusCode().value()).isEqualTo(200);
+        assertThat(goals.findById(id).orElseThrow().targetDate()).isNull();
+    }
+
+    @Test
     @DisplayName("rejects an update with nothing to change")
     void rejectsEmptyUpdate() {
         Goal saved = goals.create("Vacation", 1000.0, null, "USD");

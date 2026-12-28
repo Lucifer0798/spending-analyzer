@@ -52,6 +52,7 @@ public class BudgetService {
         }
 
         YearMonth measuredMonth = YearMonth.parse(month);
+        LocalDate weekAnchor = weekAnchor(measuredMonth, stats.recordRange(accountId).to());
         // Every budget sharing the same measured range (almost always true for the common case of
         // several monthly budgets) reuses one query instead of repeating it per budget.
         Map<DateRange, Map<String, Double>> spendByRange = new HashMap<>();
@@ -66,7 +67,7 @@ public class BudgetService {
 
         for (Budget budget : budgets.findAll()) {
             boolean monthly = Budget.MONTHLY.equals(budget.period());
-            DateRange periodRange = periodRange(budget, measuredMonth);
+            DateRange periodRange = periodRange(budget, measuredMonth, weekAnchor);
             Map<String, Double> spentInRange =
                     spendByRange.computeIfAbsent(periodRange, r -> spendByCategory(accountId, r));
             double used = spentInRange.getOrDefault(budget.category(), 0.0);
@@ -75,7 +76,7 @@ public class BudgetService {
             // budget measures a week or a quarter instead — the raw target is the whole limit.
             double carryIn = monthly ? rolloverCarryIn(accountId, budget, measuredMonth, spendByMonth) : 0.0;
             double limit = (monthly ? effectiveLimit(budget, measuredMonth) : budget.monthlyLimit()) + carryIn;
-            double percent = (used / limit) * 100;
+            double percent = percentUsed(used, limit);
 
             rows.add(new BudgetProgress(
                     budget.id(),
@@ -85,7 +86,7 @@ public class BudgetService {
                     Money.round2(used),
                     Money.round2(limit - used),
                     Money.round2(percent),
-                    status(percent),
+                    status(used, limit, percent),
                     budget.escalationType(),
                     budget.escalationValue(),
                     budget.escalationFrequencyMonths(),
@@ -119,12 +120,22 @@ public class BudgetService {
      * weekly or quarterly budget's range still moves in step with everything else when that
      * control changes, rather than tracking today's date independently.
      */
-    private static DateRange periodRange(Budget budget, YearMonth anchorMonth) {
+    private static DateRange periodRange(Budget budget, YearMonth anchorMonth, LocalDate weekAnchor) {
         return switch (budget.period()) {
-            case Budget.WEEKLY -> weekRange(anchorMonth.atEndOfMonth());
+            case Budget.WEEKLY -> weekRange(weekAnchor);
             case Budget.QUARTERLY -> quarterRange(anchorMonth);
             default -> monthRange(anchorMonth.toString());
         };
+    }
+
+    /**
+     * The day whose week a weekly budget measures: the month's last -- or, in the month the record
+     * ends in, the last day on record. With transactions up to 10 December the week of the 31st
+     * holds nothing yet, and would call every weekly budget untouched.
+     */
+    private static LocalDate weekAnchor(YearMonth month, String recordEnds) {
+        if (recordEnds != null && YearMonth.from(LocalDate.parse(recordEnds)).equals(month)) return LocalDate.parse(recordEnds);
+        return month.atEndOfMonth();
     }
 
     /** The Monday-to-Sunday ISO week containing {@code anchorDate}. */
@@ -195,8 +206,17 @@ public class BudgetService {
         };
     }
 
-    private static String status(double percentUsed) {
-        if (percentUsed > 100) return "over";
+    /**
+     * How much of {@code limit} is used. A limit of nothing or less -- an overspent month carried in
+     * took all of this one's -- is wholly used, since no share of it means anything.
+     */
+    static double percentUsed(double used, double limit) {
+        return limit > 0 ? used / limit * 100 : 100;
+    }
+
+    /** Over is told by the amounts, to the cent, as a limit below nothing is over before anything is spent. */
+    static String status(double used, double limit, double percentUsed) {
+        if (Money.round2(used) > Money.round2(limit)) return "over";
         if (percentUsed >= NEAR_LIMIT_PERCENT) return "near";
         return "under";
     }

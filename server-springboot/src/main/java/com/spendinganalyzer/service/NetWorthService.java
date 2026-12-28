@@ -187,8 +187,13 @@ public class NetWorthService {
         // A flat or declining trend will never reach a target still ahead of it at this rate --
         // the same "pace not positive, no date" honesty a savings goal's own projection applies.
         if (!achieved && fit.isPresent() && fit.get().slope() > 0) {
-            double targetDay = (target.targetAmount() - fit.get().intercept()) / fit.get().slope();
-            projectedDate = LocalDate.ofEpochDay(Math.round(targetDay)).toString();
+            LocalDate today = LocalDate.now(clock);
+            double crossesOn = (target.targetAmount() - fit.get().intercept()) / fit.get().slope();
+            double daysToGo = crossesOn - today.toEpochDay();
+            // The line may be past the target while the balance isn't -- after buying a car, say.
+            // A date already gone is no projection, so go from today's balance at the line's rate.
+            if (daysToGo < 0) daysToGo = (target.targetAmount() - currentTotal) / fit.get().slope();
+            projectedDate = Projections.dateAfter(today, daysToGo);
         }
         return Optional.of(new NetWorthTargetProgress(target.targetAmount(), target.targetDate(), achieved, projectedDate));
     }

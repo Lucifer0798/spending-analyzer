@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Brute-force protection for the one login endpoint this app has. There is exactly one account,
@@ -45,31 +46,37 @@ public class LoginAttemptLimiter {
 
     /** Empty when {@code caller} may attempt to sign in; otherwise, how much longer they are locked out. */
     public Optional<Duration> lockedFor(String caller) {
-        Attempt attempt = attempts.get(caller);
-        if (attempt == null || attempt.count() < maxAttempts) {
-            return Optional.empty();
-        }
+        return lockedFor(attempts.get(caller), clock.instant());
+    }
 
-        Instant unlocksAt = attempt.lastFailure().plus(lockoutDuration);
-        Instant now = clock.instant();
-        if (now.isBefore(unlocksAt)) {
-            return Optional.of(Duration.between(now, unlocksAt));
-        }
-
-        // The lockout has run out; forget it so this caller starts with a clean slate rather
-        // than needing exactly one more success to clear a count that no longer means anything.
-        attempts.remove(caller, attempt);
-        return Optional.empty();
+    private Optional<Duration> lockedFor(Attempt attempt, Instant now) {
+        if (attempt == null || attempt.count() < maxAttempts) return Optional.empty();
+        Instant unlocksAt = attempt.last().plus(lockoutDuration);
+        return now.isBefore(unlocksAt) ? Optional.of(Duration.between(now, unlocksAt)) : Optional.empty();
     }
 
     /**
-     * Only called for a genuine wrong-password attempt: a blank password never reaches this, and
-     * neither does an attempt {@link #lockedFor} already refused -- so probing while locked out
-     * does not itself push the unlock time further back.
+     * Starts one attempt by {@code caller}: empty when it may go ahead, and then it counts as a wrong
+     * password until {@link #recordSuccess} says otherwise; or how much longer they are locked out.
+     *
+     * <p>Counted before the password is checked, in one step with the check of the count, because
+     * checking a password is slow on purpose: counting afterwards let every guess sent in that time
+     * through, however many there were.
+     *
+     * <p>A refused attempt isn't counted, so probing while locked out does not itself push the unlock
+     * time further back. Once the lockout has run out the count starts again from one, rather than
+     * needing a success to clear a count that no longer means anything.
      */
-    public void recordFailure(String caller) {
-        attempts.compute(caller, (key, existing) ->
-                new Attempt(existing == null ? 1 : existing.count() + 1, clock.instant()));
+    public Optional<Duration> begin(String caller) {
+        Instant now = clock.instant();
+        AtomicReference<Optional<Duration>> locked = new AtomicReference<>(Optional.empty());
+        attempts.compute(caller, (key, existing) -> {
+            locked.set(lockedFor(existing, now));
+            if (locked.get().isPresent()) return existing;
+            boolean startOver = existing == null || existing.count() >= maxAttempts;
+            return new Attempt(startOver ? 1 : existing.count() + 1, now);
+        });
+        return locked.get();
     }
 
     /** Also doubles as the test-side way to clear a caller's record between cases. */
@@ -77,6 +84,6 @@ public class LoginAttemptLimiter {
         attempts.remove(caller);
     }
 
-    private record Attempt(int count, Instant lastFailure) {
+    private record Attempt(int count, Instant last) {
     }
 }

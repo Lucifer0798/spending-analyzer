@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
  *
  * <p>Rules are tried in order and the first match wins, which is how overlaps are settled:
  * fees before everything on a debit (a "TRANSFER FEE" is spent, not moved), then transfers (a
- * "PAYPAL TRANSFER" isn't shopping), subscriptions before shopping
+ * "PAYPAL TRANSFER" isn't shopping, though a "TMOBILE AUTO PAY" is a bill), subscriptions before shopping
  * ("AMAZON PRIME" isn't an Amazon order), food delivery before transport ("UBER EATS" isn't a ride).
  * Keywords match whole words only, so "BP" (the fuel brand) never fires inside "BPAY" or "SUBPOENA".
  */
@@ -31,9 +31,21 @@ public final class RuleBasedCategorizer {
 
     private static final List<Rule> TRANSFER_RULES = rules(TRANSFER,
             "TRANSFER", "XFER", "ZELLE", "VENMO", "CASH APP",
-            "CREDIT CARD PAYMENT", "CARD PAYMENT", "PAYMENT THANK YOU", "AUTOPAY", "AUTO PAY",
-            "ONLINE PAYMENT", "TO SAVINGS", "FROM SAVINGS", "TO CHECKING", "FROM CHECKING",
+            "CREDIT CARD PAYMENT", "CARD PAYMENT", "PAYMENT THANK YOU",
+            "TO SAVINGS", "FROM SAVINGS", "TO CHECKING", "FROM CHECKING",
             "ATM WITHDRAWAL", "CASH WITHDRAWAL");
+
+    /**
+     * How something was paid, not what: most often a credit card paid off, which is a transfer, but
+     * the phone bill just as well ("TMOBILE AUTO PAY"). So these give way to a bill a debit rule
+     * recognises, unless the description mentions a card.
+     */
+    private static final List<Rule> PAYMENT_RULES = rules(TRANSFER, "AUTOPAY", "AUTO PAY", "ONLINE PAYMENT");
+    /** What's billed by its own name. Not shops or airlines: "MACYS AUTOPAY" pays off the shop's card. */
+    private static final Set<String> BILLS = Set.of(
+            "Subscriptions", "Utilities", "Rent/Mortgage", "Healthcare", "Personal Care", "Education");
+    private static final List<Rule> CARD_RULES = rules(TRANSFER,
+            "CARD", "CREDIT", "CRD", "VISA", "MASTERCARD", "AMEX");
 
     /** Checked before transfers on a debit: a "TRANSFER FEE" is money spent, not money moved. */
     private static final List<Rule> FEE_RULES = rules("Fees & Charges",
@@ -118,6 +130,12 @@ public final class RuleBasedCategorizer {
 
         Optional<String> transfer = firstMatch(TRANSFER_RULES, text, validCategories);
         if (transfer.isPresent()) return transfer;
+
+        Optional<String> payment = firstMatch(PAYMENT_RULES, text, validCategories);
+        if (payment.isPresent()) {
+            if ("credit".equals(type) || firstMatch(CARD_RULES, text, validCategories).isPresent()) return payment;
+            return firstMatch(DEBIT_RULES, text, validCategories).filter(BILLS::contains).or(() -> payment);
+        }
 
         // Money coming in that isn't a transfer is income -- salary, deposits, interest, refunds.
         // A refund is money back, not negative spend -- the same call categorization has always made.

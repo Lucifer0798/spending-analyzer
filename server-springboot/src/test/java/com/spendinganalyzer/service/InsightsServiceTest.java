@@ -14,6 +14,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -92,7 +93,7 @@ class InsightsServiceTest {
     void refreshStoresUnderTheAccountItWasGeneratedFor() {
         when(stats.computeMonthlyCategorySeries(eq(3L), any())).thenReturn(List.of(series("Groceries")));
         when(stats.computeMonthlyTotals(eq(3L), any())).thenReturn(List.of(new MonthlyTotal("2026-06", 100.0)));
-        when(forecast.generate(any(), any(), any()))
+        when(forecast.generate(any(), any(), any(), any()))
                 .thenReturn(new PredictionsPayload("summary", List.of(), List.of()));
 
         service.refreshPredictions(3L);
@@ -107,7 +108,7 @@ class InsightsServiceTest {
     void refreshForAllAccountsStoresNull() {
         when(stats.computeMonthlyCategorySeries(isNull(), any())).thenReturn(List.of(series("Groceries")));
         when(stats.computeMonthlyTotals(isNull(), any())).thenReturn(List.of(new MonthlyTotal("2026-06", 100.0)));
-        when(forecast.generate(any(), any(), any()))
+        when(forecast.generate(any(), any(), any(), any()))
                 .thenReturn(new PredictionsPayload("summary", List.of(), List.of()));
 
         service.refreshPredictions(null);
@@ -120,13 +121,26 @@ class InsightsServiceTest {
     void alwaysUsesFullHistory() {
         when(stats.computeMonthlyCategorySeries(eq(5L), eq(DateRange.ALL))).thenReturn(List.of(series("Groceries")));
         when(stats.computeMonthlyTotals(eq(5L), eq(DateRange.ALL))).thenReturn(List.of());
-        when(forecast.generate(any(), any(), any()))
+        when(forecast.generate(any(), any(), any(), any()))
                 .thenReturn(new PredictionsPayload("summary", List.of(), List.of()));
 
         service.refreshPredictions(5L);
 
         verify(stats).computeMonthlyCategorySeries(5L, DateRange.ALL);
         verify(stats).computeMonthlyTotals(5L, DateRange.ALL);
+    }
+
+    @Test
+    @DisplayName("tells the forecast which of this account's months are only partly on record")
+    void passesPartialMonths() {
+        when(stats.computeMonthlyCategorySeries(eq(5L), any())).thenReturn(List.of(series("Groceries")));
+        when(stats.partialMonths(5L, null)).thenReturn(Set.of("2026-06"));
+        when(forecast.generate(any(), any(), any(), any()))
+                .thenReturn(new PredictionsPayload("summary", List.of(), List.of()));
+
+        service.refreshPredictions(5L);
+
+        verify(forecast).generate(any(), any(), eq(Set.of("2026-06")), any());
     }
 
     @Test
@@ -137,7 +151,7 @@ class InsightsServiceTest {
 
         PredictionsResponse response = service.refreshPredictions(2L);
 
-        verify(forecast, never()).generate(any(), any(), any());
+        verify(forecast, never()).generate(any(), any(), any(), any());
         assertThat(response.predictions().predictions()).isEmpty();
         verify(cache).upsert(eq(2L), any(), any());
     }

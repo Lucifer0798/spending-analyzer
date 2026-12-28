@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,7 +25,7 @@ class ForecastServiceTest {
     private static final List<String> SIX_MONTHS = List.of("2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06");
 
     /** Builds the series and overall totals the way StatsService would, from category -> month -> amount. */
-    private PredictionsPayload forecast(Map<String, Map<String, Double>> spend, String currency) {
+    private PredictionsPayload forecast(Map<String, Map<String, Double>> spend, String currency, String... partialMonths) {
         List<CategoryMonthlySeries> series = new ArrayList<>();
         Map<String, Double> totals = new TreeMap<>();
         for (var category : spend.entrySet()) {
@@ -34,7 +35,7 @@ class ForecastServiceTest {
             category.getValue().forEach((m, v) -> totals.merge(m, v, Double::sum));
         }
         List<MonthlyTotal> monthly = totals.entrySet().stream().map(e -> new MonthlyTotal(e.getKey(), e.getValue())).toList();
-        return service.generate(series, monthly, currency);
+        return service.generate(series, monthly, Set.of(partialMonths), currency);
     }
 
     private static Map<String, Double> months(List<String> keys, double... values) {
@@ -45,6 +46,38 @@ class ForecastServiceTest {
 
     private static Prediction prediction(PredictionsPayload p, String category) {
         return p.predictions().stream().filter(x -> x.category().equals(category)).findFirst().orElseThrow();
+    }
+
+    @Test
+    @DisplayName("a month only partly on record isn't a drop in spending: it's left out, and the summary says so")
+    void partialMonthLeftOut() {
+        List<String> sevenMonths = new ArrayList<>(SIX_MONTHS);
+        sevenMonths.add("2026-07");
+        var p = forecast(Map.of("Groceries", months(sevenMonths, 400, 400, 400, 400, 400, 400, 80)), "USD", "2026-07");
+
+        assertThat(prediction(p, "Groceries").predictedNextMonth()).isEqualTo(400.0);
+        assertThat(prediction(p, "Groceries").trend()).isEqualTo("stable");
+        assertThat(p.summary())
+                .startsWith("You've spent an average of $400 a month over the last 3 months, about the same as")
+                .endsWith("July isn't counted, as only part of it is on record so far.");
+    }
+
+    @Test
+    @DisplayName("a partial first month is left out too, without a word: it's long gone")
+    void partialFirstMonthLeftOut() {
+        var p = forecast(Map.of("Groceries", months(SIX_MONTHS, 50, 400, 400, 400, 400, 400)), "USD", "2026-01");
+
+        assertThat(prediction(p, "Groceries").trend()).isEqualTo("stable");
+        assertThat(p.summary()).doesNotContain("isn't counted");
+    }
+
+    @Test
+    @DisplayName("with no whole month at all, the partial one is what there is to go on")
+    void onlyAPartialMonth() {
+        var p = forecast(Map.of("Groceries", months(List.of("2026-07"), 80)), "USD", "2026-07");
+
+        assertThat(prediction(p, "Groceries").predictedNextMonth()).isEqualTo(80.0);
+        assertThat(p.summary()).startsWith("Only 1 month of spending so far").doesNotContain("isn't counted");
     }
 
     @Test

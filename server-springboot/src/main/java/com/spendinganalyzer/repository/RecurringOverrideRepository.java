@@ -39,11 +39,16 @@ public class RecurringOverrideRepository {
         return byKey;
     }
 
-    /** Creates or replaces the override for a merchant — flagging it "exclude" after "cancel" just changes the action. */
+    /**
+     * Creates or replaces the override for a merchant. Changing "exclude" to "cancel" starts it over:
+     * what's charged after {@code created_at} is what counts as charged since you cancelled.
+     */
     public RecurringOverride upsert(String merchantKey, String action) {
         jdbc.update("""
                 INSERT INTO recurring_overrides (merchant_key, action) VALUES (:key, :action)
-                ON CONFLICT(merchant_key) DO UPDATE SET action = excluded.action
+                ON CONFLICT(merchant_key) DO UPDATE SET
+                    created_at = CASE WHEN action = excluded.action THEN created_at ELSE excluded.created_at END,
+                    action = excluded.action
                 """,
                 new MapSqlParameterSource().addValue("key", merchantKey).addValue("action", action));
         return jdbc.query("SELECT * FROM recurring_overrides WHERE merchant_key = :key",
