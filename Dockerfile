@@ -12,10 +12,10 @@ COPY client client
 COPY server-springboot server-springboot
 
 WORKDIR /src/server-springboot
-# Fetch Maven itself first, retrying: the wrapper downloads it with one plain request, and Maven
-# Central sometimes answers a busy CI runner with HTTP 429 -- which failed a whole PR's image build
-# once. (Maven's own dependency downloads already retry 429s.) It lands in the cached ~/.m2, so the
-# build below reuses it; a failing build is never retried.
+# Fetch Maven itself first, retrying: Maven Central sometimes answers a busy CI runner with HTTP 429,
+# which failed a whole PR's image build once. The wrapper retries by itself, but gives up within
+# seconds; this waits longer. (Maven's own dependency downloads already retry 429s.) It lands in the
+# cached ~/.m2, so the build below reuses it; a failing build is never retried.
 RUN --mount=type=cache,target=/root/.m2 \
     for attempt in 1 2 3 4 5; do \
       ./mvnw -B -q -v > /dev/null && break; \
