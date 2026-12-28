@@ -4,6 +4,7 @@ import com.spendinganalyzer.model.Account;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -57,13 +58,13 @@ public class AccountRepository {
     }
 
     public Account create(String name, String type, String currency) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("INSERT INTO accounts (name, type, currency) VALUES (:name, :type, :currency)",
                 new MapSqlParameterSource()
                         .addValue("name", name)
                         .addValue("type", type)
-                        .addValue("currency", currency));
-        Long id = jdbc.getJdbcTemplate().queryForObject("SELECT last_insert_rowid()", Long.class);
-        return findById(id != null ? id : 0).orElseThrow();
+                        .addValue("currency", currency), keys, new String[]{"id"});
+        return findById(keys.getKey().longValue()).orElseThrow();
     }
 
     public boolean update(long id, String name, String type, Boolean archived, String currency) {

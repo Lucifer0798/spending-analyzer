@@ -1,10 +1,17 @@
 package com.spendinganalyzer.controller;
 
 import com.spendinganalyzer.dto.DateRange;
+import com.spendinganalyzer.dto.ErrorResponse;
 import com.spendinganalyzer.model.ParsedTransaction;
+import com.spendinganalyzer.model.RefundPair;
 import com.spendinganalyzer.model.Transaction;
+import com.spendinganalyzer.model.TransferPair;
 import com.spendinganalyzer.repository.MerchantCategoryRepository;
+import com.spendinganalyzer.repository.RefundPairRepository;
+import com.spendinganalyzer.repository.SplitRepaymentRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
+import com.spendinganalyzer.repository.TransferPairRepository;
+import com.spendinganalyzer.service.ChangeLogService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,6 +32,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class TransactionEditTest {
 
+    @Autowired
+    private ChangeLogService changeLog;
+
+    @Autowired
+    private RefundPairRepository refundPairs;
+
+    @Autowired
+    private TransferPairRepository transferPairs;
+
+    @Autowired
+    private SplitRepaymentRepository repayments;
     @Autowired
     private TransactionController controller;
 
@@ -275,5 +293,71 @@ class TransactionEditTest {
     @DisplayName("deleting a transaction that does not exist is a 404")
     void deletingMissingTransactionIs404() {
         assertThat(controller.delete(999_999L).getStatusCode().value()).isEqualTo(404);
+    }
+
+    // --- a refused edit changes nothing -----------------------------------------------
+
+    @Test
+    @DisplayName("an edit with one bad part changes nothing at all, and leaves nothing in History")
+    void refusedEditChangesNothing() {
+        assertThat(controller.update(transactionId, body("amount", 40.0, "split_share", 60.0)).getStatusCode().value()).isEqualTo(400);
+        assertThat(controller.update(transactionId, body("category", "Groceries", "note", "x".repeat(501))).getStatusCode().value())
+                .isEqualTo(400);
+        assertThat(controller.update(transactionId, body("description", "RENAMED", "split_note", "with Sam")).getStatusCode().value())
+                .isEqualTo(400);
+
+        assertThat(reload().amount()).isEqualTo(42.00);
+        assertThat(reload().category()).isNull();
+        assertThat(reload().description()).isEqualTo("EDIT ME LTD 4321");
+        assertThat(merchants.findByKey("EDIT ME LTD")).isEmpty();
+        assertThat(changeLog.recent(10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an amount can't drop below your own share of a split")
+    void amountCantDropBelowTheShare() {
+        controller.update(transactionId, body("split_share", 30.0, "split_note", "Sam"));
+
+        var refused = controller.update(transactionId, body("amount", 20.0));
+        assertThat(refused.getStatusCode().value()).isEqualTo(400);
+        assertThat(((ErrorResponse) refused.getBody()).error()).contains("30.00");
+        assertThat(reload().amount()).isEqualTo(42.00);
+
+        // Changing both at once is fine, as is clearing the split along with it.
+        assertThat(controller.update(transactionId, body("amount", 20.0, "split_share", 10.0)).getStatusCode().value()).isEqualTo(200);
+        assertThat(reload().splitNote()).isEqualTo("Sam");
+        assertThat(controller.update(transactionId, body("amount", 5.0, "split_share", null)).getStatusCode().value()).isEqualTo(200);
+        assertThat(reload().splitShare()).isNull();
+    }
+
+    @Test
+    @DisplayName("a transaction linked to another one keeps its direction until that's undone")
+    void linkedTransactionKeepsItsDirection() {
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-06-12", "OTHER SIDE", 42.00, "credit", null)), "edit-test-batch", 1L);
+        long credit = transactions.find(null, null, null, DateRange.ALL, 1, 0).get(0).id();
+
+        refundPairs.save(transactionId, credit, RefundPair.CONFIRMED);
+        assertThat(errorFrom(transactionId, "type", "credit")).contains("Manage → Refunds");
+        assertThat(errorFrom(credit, "type", "debit")).contains("Manage → Refunds");
+        // Anything else about it can still be corrected, and so can a type that isn't a change.
+        assertThat(controller.update(credit, body("type", "credit", "amount", 41.00)).getStatusCode().value()).isEqualTo(200);
+        refundPairs.deleteAll();
+
+        transferPairs.save(transactionId, credit, TransferPair.CONFIRMED, null, null, null, null);
+        assertThat(errorFrom(transactionId, "type", "credit")).contains("Manage → Transfers");
+        transferPairs.deleteAll();
+
+        repayments.insert(transactionId, 10.00, "2026-06-12", credit);
+        assertThat(errorFrom(transactionId, "type", "credit")).contains("Manage → Repayments");
+        assertThat(errorFrom(credit, "type", "debit")).contains("Manage → Repayments");
+        repayments.deleteAll();
+
+        assertThat(controller.update(transactionId, body("type", "credit")).getStatusCode().value()).isEqualTo(200);
+    }
+
+    private String errorFrom(long id, Object... change) {
+        ResponseEntity<?> response = controller.update(id, body(change));
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        return ((ErrorResponse) response.getBody()).error();
     }
 }

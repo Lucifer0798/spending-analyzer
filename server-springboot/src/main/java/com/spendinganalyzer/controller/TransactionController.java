@@ -22,6 +22,7 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -41,7 +43,6 @@ import java.util.Set;
 public class TransactionController {
     /** Plenty for a reminder to yourself; a guard on the request, not a product limit. */
     public static final int MAX_NOTE_LENGTH = 500;
-
 
     private static final List<String> TYPES = List.of("debit", "credit");
     private static final Set<String> RECEIPT_CONTENT_TYPES = Set.of(
@@ -189,9 +190,13 @@ public class TransactionController {
         return ResponseEntity.ok(Map.of("ok", true, "tags", tagRepository.namesFor(id)));
     }
 
-    /** Untags a transaction; the tag itself remains for whatever other transactions carry it. */
-    @DeleteMapping("/transactions/{id}/tags/{name}")
-    public ResponseEntity<?> removeTag(@PathVariable long id, @PathVariable String name) {
+    /**
+     * Untags a transaction; the tag itself remains for whatever other transactions carry it. The name
+     * is a parameter, not part of the path: servers refuse a path holding an encoded "/", "%" or "\",
+     * so a tag like "50/50" could be put on but never taken off.
+     */
+    @DeleteMapping("/transactions/{id}/tags")
+    public ResponseEntity<?> removeTag(@PathVariable long id, @RequestParam String name) {
         if (repository.findById(id).isEmpty()) {
             return ResponseEntity.status(404).body(new ErrorResponse("Transaction not found."));
         }
@@ -213,16 +218,20 @@ public class TransactionController {
      * split — sending it as {@code null} clears both columns together, since a note with no
      * share is meaningless — while {@code split_note} alone can only update the note on a split
      * that already exists.
+     *
+     * <p>Everything is checked before anything is written, so a refused request changes nothing:
+     * one used to save the amount, then refuse the split beside it, leaving an edit that History
+     * knew nothing about.
      */
     @PatchMapping("/transactions/{id}")
+    @Transactional
     public ResponseEntity<?> update(@PathVariable long id, @RequestBody Map<String, Object> body) {
         var existing = repository.findById(id);
         if (existing.isEmpty()) {
             return ResponseEntity.status(404).body(new ErrorResponse("Transaction not found."));
         }
-        // Checked before anything is applied, so a refused request changes nothing. Refund
-        // matching won't pair a split charge either: a refund comes off the whole charge, and what
-        // others owe on a split is worked out from the whole charge, so the two can't both hold.
+        // Refund matching won't pair a split charge either: a refund comes off the whole charge, and
+        // what others owe on a split is worked out from the whole charge, so the two can't both hold.
         if (body.get("split_share") != null && !refundPairRepository.refundedByPurchase(List.of(id)).isEmpty()) {
             return ResponseEntity.badRequest().body(new ErrorResponse(
                     "This charge has a refund paired with it. Unpair it under Manage → Refunds before splitting."));
@@ -259,12 +268,48 @@ public class TransactionController {
             return ResponseEntity.badRequest()
                     .body(new ErrorResponse("type must be one of: " + String.join(", ", TYPES)));
         }
-
-        boolean changedAnything = false;
-
-        if (date != null || description != null || amount != null || type != null) {
-            changedAnything = repository.updateFields(id, date, description, amount, type);
+        if (type != null && !type.equals(existing.get().type())) {
+            String link = whatNeedsItsDirection(id);
+            if (link != null) return ResponseEntity.badRequest().body(new ErrorResponse(link));
         }
+
+        // The split as this request would leave it.
+        boolean editsShare = body.containsKey("split_share");
+        boolean editsSplit = editsShare || body.containsKey("split_note");
+        Double share = existing.get().splitShare();
+        if (editsShare) {
+            Object raw = body.get("split_share");
+            if (raw != null && !(raw instanceof Number)) {
+                return ResponseEntity.badRequest().body(new ErrorResponse("split_share must be a number or null."));
+            }
+            share = raw instanceof Number n ? n.doubleValue() : null;
+        } else if (editsSplit && share == null) {
+            return ResponseEntity.badRequest().body(new ErrorResponse("Set split_share before adding a note."));
+        }
+        double amountAfter = amount != null ? amount : existing.get().amount();
+        if (share != null && (share < 0 || share > amountAfter)) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(editsShare
+                    ? "split_share must be between 0 and the transaction amount (" + amountAfter + ")."
+                    : String.format(Locale.ROOT, "Your share of this split is %.2f, so the amount can't be less than that."
+                            + " Change the split first.", share)));
+        }
+        String splitNote = share == null ? null
+                : asTrimmedString(body.containsKey("split_note") ? body.get("split_note") : existing.get().splitNote());
+
+        // containsKey: present-and-blank clears the note, absent leaves it alone.
+        boolean editsNote = body.containsKey("note");
+        String note = asTrimmedString(body.get("note"));
+        if (note != null && note.length() > MAX_NOTE_LENGTH) {
+            return ResponseEntity.badRequest().body(new ErrorResponse("note can be at most " + MAX_NOTE_LENGTH + " characters."));
+        }
+
+        boolean editsFields = date != null || description != null || amount != null || type != null;
+        if (!editsFields && category == null && !editsSplit && !editsNote) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(
+                    "Nothing to update. Supply at least one of: category, date, description, amount, type, split_share, split_note, note."));
+        }
+
+        if (editsFields) repository.updateFields(id, date, description, amount, type);
 
         String learnedMerchant = null;
         List<ChangeLogService.MemoryChange> memoryChanges = new ArrayList<>();
@@ -276,58 +321,14 @@ public class TransactionController {
             learnedMerchant = MerchantNormalizer.normalize(source);
             memoryChanges.add(changeLog.memoryBefore(learnedMerchant, category));
             merchantCategoryRepository.remember(learnedMerchant, category, MerchantCategory.SOURCE_USER);
-            changedAnything = true;
         }
 
-        if (body.containsKey("split_share")) {
-            Object rawShare = body.get("split_share");
-            if (rawShare == null) {
-                repository.updateSplit(id, null, null);
-            } else if (rawShare instanceof Number n) {
-                double share = n.doubleValue();
-                double effectiveAmount = amount != null ? amount : existing.get().amount();
-                if (share < 0 || share > effectiveAmount) {
-                    return ResponseEntity.badRequest().body(new ErrorResponse(
-                            "split_share must be between 0 and the transaction amount (" + effectiveAmount + ")."));
-                }
-                String note = body.containsKey("split_note")
-                        ? asTrimmedString(body.get("split_note"))
-                        : existing.get().splitNote();
-                repository.updateSplit(id, share, (note == null || note.isEmpty()) ? null : note);
-            } else {
-                return ResponseEntity.badRequest().body(new ErrorResponse("split_share must be a number or null."));
-            }
-            changedAnything = true;
-        } else if (body.containsKey("split_note")) {
-            if (existing.get().splitShare() == null) {
-                return ResponseEntity.badRequest()
-                        .body(new ErrorResponse("Set split_share before adding a note."));
-            }
-            String note = asTrimmedString(body.get("split_note"));
-            repository.updateSplit(id, existing.get().splitShare(), (note == null || note.isEmpty()) ? null : note);
-            changedAnything = true;
-        }
-
-        // containsKey: present-and-blank clears the note, absent leaves it alone.
-        if (body.containsKey("note")) {
-            String note = asTrimmedString(body.get("note"));
-            if (note != null && note.length() > MAX_NOTE_LENGTH) {
-                return ResponseEntity.badRequest().body(new ErrorResponse("note can be at most " + MAX_NOTE_LENGTH + " characters."));
-            }
-            repository.updateNote(id, note == null || note.isEmpty() ? null : note);
-            changedAnything = true;
-        }
-
-        if (!changedAnything) {
-            return ResponseEntity.badRequest().body(new ErrorResponse(
-                    "Nothing to update. Supply at least one of: category, date, description, amount, type, split_share, split_note, note."));
-        }
+        if (editsSplit) repository.updateSplit(id, share, splitNote == null || splitNote.isEmpty() ? null : splitNote);
+        if (editsNote) repository.updateNote(id, note == null || note.isEmpty() ? null : note);
 
         Transaction updated = repository.findById(id).orElseThrow();
-        boolean onlyCategory = category != null && date == null && description == null && amount == null && type == null
-                && !body.containsKey("split_share") && !body.containsKey("split_note") && !body.containsKey("note");
-        boolean onlyNote = body.containsKey("note") && category == null && date == null && description == null
-                && amount == null && type == null && !body.containsKey("split_share") && !body.containsKey("split_note");
+        boolean onlyCategory = category != null && !editsFields && !editsSplit && !editsNote;
+        boolean onlyNote = editsNote && category == null && !editsFields && !editsSplit;
         Long changeId = changeLog.recordEdit(onlyCategory ? "category" : "edit",
                 onlyCategory
                         ? "\"" + existing.get().description() + "\" → " + category
@@ -344,7 +345,25 @@ public class TransactionController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * Why this transaction can't change direction: it's linked to another one as money going out or
+     * coming in, and turned around it would still be netted against that. Null when nothing links it.
+     */
+    private String whatNeedsItsDirection(long id) {
+        if (transferPairRepository.confirmedTransactionIds().contains(id)) {
+            return "This is half of a transfer. Undo that under Manage → Transfers before changing its type.";
+        }
+        if (refundPairRepository.confirmedRefundIds().contains(id) || !refundPairRepository.refundedByPurchase(List.of(id)).isEmpty()) {
+            return "This is paired as a purchase and its refund. Unpair it under Manage → Refunds before changing its type.";
+        }
+        if (!splitRepaymentRepository.findTouching(List.of(id)).isEmpty()) {
+            return "This has a repayment recorded with it. Undo that under Manage → Repayments before changing its type.";
+        }
+        return null;
+    }
+
     @DeleteMapping("/transactions/{id}")
+    @Transactional
     public ResponseEntity<?> delete(@PathVariable long id) {
         var existing = repository.findById(id);
         int receipts = receiptRepository.transactionIdsWithReceipts(List.of(id)).size();
@@ -374,6 +393,7 @@ public class TransactionController {
      * share it.
      */
     @PatchMapping("/transactions/bulk-category")
+    @Transactional
     public ResponseEntity<?> bulkCategory(@RequestBody Map<String, Object> body) {
         List<Long> ids = asIdList(body.get("ids"));
         String category = asTrimmedString(body.get("category"));
@@ -410,6 +430,7 @@ public class TransactionController {
 
     /** Tags several transactions at once, creating the tag first if this is the first time it's been used. */
     @PostMapping("/transactions/bulk-tags")
+    @Transactional
     public ResponseEntity<?> bulkAddTag(@RequestBody Map<String, Object> body) {
         List<Long> ids = asIdList(body.get("ids"));
         String name = asTrimmedString(body.get("name"));
@@ -431,6 +452,7 @@ public class TransactionController {
      * needlessly contentious for no benefit here.
      */
     @PostMapping("/transactions/bulk-delete")
+    @Transactional
     public ResponseEntity<?> bulkDelete(@RequestBody Map<String, Object> body) {
         List<Long> ids = asIdList(body.get("ids"));
         if (ids.isEmpty()) {
@@ -466,6 +488,7 @@ public class TransactionController {
     }
 
     @DeleteMapping("/reset")
+    @Transactional
     public Map<String, Object> reset() {
         repository.resetAll();
         receiptRepository.deleteAll();

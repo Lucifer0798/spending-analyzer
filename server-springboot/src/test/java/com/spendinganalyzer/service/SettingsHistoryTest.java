@@ -140,6 +140,48 @@ class SettingsHistoryTest {
     }
 
     @Test
+    @DisplayName("undoing the adding of a category leaves it while anything uses it")
+    void undoCategoryAddedAndUsedSince() {
+        Category pets = createCategory("Pet care");
+        long addEntry = latest().id();
+        long tx = addTransaction("PAWS & CLAWS", "Pet care");
+
+        assertThat(changeLog.undo(addEntry).orElseThrow()).isEqualTo(new UndoResult(0, 1, 0, 0));
+        assertThat(categories.findById(pets.id())).isPresent();
+        assertThat(categoryOf(tx)).isEqualTo("Pet care");
+    }
+
+    @Test
+    @DisplayName("undoing a rename takes along what has been filed under the new name since")
+    void undoCategoryRenameWithNewerTransactions() {
+        Category pets = createCategory("Pet care");
+        long before = addTransaction("PAWS & CLAWS", "Pet care");
+        categoriesApi.update(pets.id(), Map.of("name", "Animals"));
+        long renameEntry = latest().id();
+        long since = addTransaction("VET CLINIC", "Animals");
+        setBudget("Animals", 80);
+
+        assertThat(changeLog.undo(renameEntry).orElseThrow()).isEqualTo(new UndoResult(1, 0, 0, 1));
+        assertThat(categoryOf(before)).isEqualTo("Pet care");
+        assertThat(categoryOf(since)).isEqualTo("Pet care");
+        assertThat(budgets.findByCategory("Pet care")).isPresent();
+    }
+
+    @Test
+    @DisplayName("a rename whose old name is taken again isn't undone, not even in part")
+    void undoCategoryRenameWithOldNameTaken() {
+        Category pets = createCategory("Pet care");
+        long tx = addTransaction("PAWS & CLAWS", "Pet care");
+        categoriesApi.update(pets.id(), Map.of("name", "Animals"));
+        long renameEntry = latest().id();
+        createCategory("Pet care");
+
+        assertThat(changeLog.undo(renameEntry).orElseThrow()).isEqualTo(new UndoResult(0, 2, 0, 0));
+        assertThat(categories.findById(pets.id())).get().extracting(Category::name).isEqualTo("Animals");
+        assertThat(categoryOf(tx)).isEqualTo("Animals");
+    }
+
+    @Test
     @DisplayName("a color change is recorded and undone; a rejected edit changes nothing and records nothing")
     void colorAndRejectedEdits() {
         Category pets = createCategory("Pet care");

@@ -4,9 +4,11 @@ import com.spendinganalyzer.dto.ErrorResponse;
 import com.spendinganalyzer.model.Account;
 import com.spendinganalyzer.repository.AccountBalanceRepository;
 import com.spendinganalyzer.repository.AccountRepository;
+import com.spendinganalyzer.repository.ChallengeRepository;
 import com.spendinganalyzer.repository.FilterPresetRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -23,17 +25,20 @@ public class AccountController {
     private final TransactionRepository transactionRepository;
     private final AccountBalanceRepository accountBalanceRepository;
     private final FilterPresetRepository filterPresetRepository;
+    private final ChallengeRepository challengeRepository;
 
     public AccountController(
             AccountRepository accountRepository,
             TransactionRepository transactionRepository,
             AccountBalanceRepository accountBalanceRepository,
-            FilterPresetRepository filterPresetRepository
+            FilterPresetRepository filterPresetRepository,
+            ChallengeRepository challengeRepository
     ) {
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
         this.accountBalanceRepository = accountBalanceRepository;
         this.filterPresetRepository = filterPresetRepository;
+        this.challengeRepository = challengeRepository;
     }
 
     public record AccountWithCount(
@@ -111,23 +116,36 @@ public class AccountController {
 
     /**
      * Deleting an account moves its transactions to the default account rather than
-     * deleting them, so a mis-named account can be cleaned up without losing history.
+     * deleting them, so a mis-named account can be cleaned up without losing history. Refused when the
+     * two are in different currencies: amounts carry no currency of their own, so 400 euros would
+     * become 400 dollars. Its balances go with it, and so do challenges about it, which would be left
+     * watching an account with nothing in it -- and so counted as kept.
      */
     @DeleteMapping("/accounts/{id}")
+    @Transactional
     public ResponseEntity<?> delete(@PathVariable long id) {
         if (id == Account.DEFAULT_ID) {
             return ResponseEntity.badRequest()
                     .body(new ErrorResponse("The default account cannot be deleted."));
         }
-        if (accountRepository.findById(id).isEmpty()) {
+        var account = accountRepository.findById(id);
+        if (account.isEmpty()) {
             return ResponseEntity.status(404).body(new ErrorResponse("Account not found."));
         }
 
         int moved = accountRepository.transactionCount(id);
+        Account defaultAccount = accountRepository.findById(Account.DEFAULT_ID).orElseThrow();
+        if (moved > 0 && !account.get().currency().equals(defaultAccount.currency())) {
+            return ResponseEntity.badRequest().body(new ErrorResponse(account.get().name() + "'s "
+                    + (moved == 1 ? "transaction is" : moved + " transactions are") + " in " + account.get().currency()
+                    + ", so " + (moved == 1 ? "it" : "they") + " can't move to " + defaultAccount.name() + ", which is in "
+                    + defaultAccount.currency() + ". Archive the account instead, or delete its transactions first."));
+        }
         transactionRepository.reassignAccount(id, Account.DEFAULT_ID);
         accountRepository.delete(id);
         accountBalanceRepository.deleteByAccountId(id);
         filterPresetRepository.clearAccountReference(id);
+        challengeRepository.deleteByAccountId(id);
 
         return ResponseEntity.ok(Map.of("ok", true, "transactionsMovedToDefault", moved));
     }

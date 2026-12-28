@@ -4,6 +4,7 @@ import com.spendinganalyzer.model.Challenge;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -40,14 +41,15 @@ public class ChallengeRepository {
 
     public Challenge create(String name, String category, double limitAmount, String startDate, String endDate,
                             Long accountId) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
                 INSERT INTO challenges (name, category, limit_amount, start_date, end_date, account_id)
                 VALUES (:name, :category, :limit, :start, :end, :accountId)
                 """, new MapSqlParameterSource()
                 .addValue("name", name).addValue("category", category).addValue("limit", limitAmount)
-                .addValue("start", startDate).addValue("end", endDate).addValue("accountId", accountId));
-        Long id = jdbc.queryForObject("SELECT MAX(id) FROM challenges", new MapSqlParameterSource(), Long.class);
-        return findById(id).orElseThrow();
+                .addValue("start", startDate).addValue("end", endDate).addValue("accountId", accountId),
+                keys, new String[]{"id"});
+        return findById(keys.getKey().longValue()).orElseThrow();
     }
 
     /** The highest id in use, 0 for none -- a new challenge's id is always above it. */
@@ -58,6 +60,10 @@ public class ChallengeRepository {
 
     public boolean delete(long id) {
         return jdbc.update("DELETE FROM challenges WHERE id = :id", new MapSqlParameterSource("id", id)) > 0;
+    }
+
+    public void deleteByAccountId(long accountId) {
+        jdbc.update("DELETE FROM challenges WHERE account_id = :accountId", new MapSqlParameterSource("accountId", accountId));
     }
 
     /** Replaces every challenge with exactly what a backup holds -- a restore, not a merge. Null is none. */

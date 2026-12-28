@@ -16,8 +16,6 @@ import java.util.Map;
 @RequestMapping("/api")
 public class CategoryController {
 
-    private static final String FALLBACK_CATEGORY = "Other";
-
     private final CategoryRepository categoryRepository;
     private final ChangeLogService changeLog;
 
@@ -29,7 +27,7 @@ public class CategoryController {
     /**
      * Everything a rename or delete of {@code name} cascades into, read before it happens, so one
      * History entry can put it all back -- the category itself, its transactions, memory, budget,
-     * keyword rules, and the categories transfer pairs would restore.
+     * keyword rules, saved filters, and the categories transfer pairs would restore.
      */
     private ChangeLogService.Watch[] watchCategory(long id, String name) {
         Map<String, Object> p = Map.of("id", id, "name", name);
@@ -40,6 +38,7 @@ public class CategoryController {
                 changeLog.watch("budgets", "category = :name", p),
                 changeLog.watch("keyword_rules", "category = :name", p),
                 changeLog.watch("challenges", "category = :name", p),
+                changeLog.watch("filter_presets", List.of("category"), "category = :name", p),
                 changeLog.watch("transfer_pairs", List.of("debit_prev_category", "credit_prev_category"),
                         "debit_prev_category = :name OR credit_prev_category = :name", p),
         };
@@ -165,8 +164,21 @@ public class CategoryController {
     }
 
     /**
-     * Only user-created categories can be deleted; their transactions fall back to
-     * "Other" so nothing is left pointing at a category that no longer exists.
+     * Where a deleted category's transactions go: the built-in one of the same kind. "Other" for all
+     * of them would turn a custom transfer category's into spending, and an income one's into money
+     * that counts as neither.
+     */
+    private String fallbackFor(Category category) {
+        String name = category.isTransfer() ? "Transfer" : category.isIncome() ? "Income" : "Other";
+        // The built-in ones can't be renamed or deleted, but what they count as can be changed.
+        return categoryRepository.findAll().stream()
+                .anyMatch(c -> c.name().equals(name) && c.isTransfer() == category.isTransfer() && c.isIncome() == category.isIncome())
+                ? name : "Other";
+    }
+
+    /**
+     * Only user-created categories can be deleted; their transactions fall back to a built-in one
+     * ({@link #fallbackFor}) so nothing is left pointing at a category that no longer exists.
      */
     @DeleteMapping("/categories/{id}")
     @Transactional
@@ -181,16 +193,17 @@ public class CategoryController {
                     .body(new ErrorResponse("Built-in categories cannot be deleted."));
         }
 
+        String fallback = fallbackFor(category);
         int reassigned = categoryRepository.transactionCount(category.name());
         var watches = watchCategory(id, category.name());
-        categoryRepository.deleteAndReassign(id, category.name(), FALLBACK_CATEGORY);
+        categoryRepository.deleteAndReassign(id, category.name(), fallback);
         Long changeId = changeLog.recordSettings("category", "Deleted the category \"" + category.name() + "\""
                 + (reassigned == 0 ? "" : " (" + reassigned + " transaction" + (reassigned == 1 ? "" : "s")
-                        + " moved to " + FALLBACK_CATEGORY + ")"), watches);
+                        + " moved to " + fallback + ")"), watches);
 
         return ChangeHeader.ok(Map.of(
                 "ok", true,
-                "transactionsReassignedTo", FALLBACK_CATEGORY,
+                "transactionsReassignedTo", fallback,
                 "transactionsReassigned", reassigned
         ), changeId);
     }

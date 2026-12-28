@@ -1,7 +1,12 @@
 package com.spendinganalyzer.controller;
 
 import com.spendinganalyzer.model.Category;
+import com.spendinganalyzer.model.FilterPreset;
+import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.repository.CategoryRepository;
+import com.spendinganalyzer.repository.FilterPresetRepository;
+import com.spendinganalyzer.repository.TransactionRepository;
+import com.spendinganalyzer.service.ChangeLogService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +16,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +31,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class CategoryControllerTest {
 
+    @Autowired
+    private TransactionRepository transactions;
+
+    @Autowired
+    private FilterPresetRepository presets;
+
+    @Autowired
+    private ChangeLogService changeLog;
     @Autowired
     private CategoryController controller;
 
@@ -233,5 +247,42 @@ class CategoryControllerTest {
         assertThat(detailed).filteredOn(c -> c.name().equals("Hobbies"))
                 .extracting(CategoryController.CategoryWithCount::color)
                 .containsExactly("#4f46e5");
+    }
+
+    // --- renaming and deleting ----------------------------------------------------------
+
+    private String fallbackOfDeleted(boolean income, boolean transfer, String type) {
+        String name = "Custom " + income + transfer;
+        Category custom = categories.create(name, income, transfer);
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-06-01", "ONE", 500, type, name)), "category-test-" + name, 1L);
+
+        controller.delete(custom.id());
+
+        return transactions.findByIds(transactions.idsInBatch("category-test-" + name)).get(0).category();
+    }
+
+    @Test
+    @DisplayName("a deleted category's transactions move to the built-in category of the same kind, so no total changes")
+    void deletedCategoryKeepsItsKind() {
+        assertThat(fallbackOfDeleted(false, false, "debit")).isEqualTo("Other");
+        assertThat(fallbackOfDeleted(false, true, "debit")).isEqualTo("Transfer");
+        assertThat(fallbackOfDeleted(true, false, "credit")).isEqualTo("Income");
+    }
+
+    @Test
+    @DisplayName("a saved filter follows its category through a rename, a delete, and undoing either")
+    void savedFilterFollowsItsCategory() {
+        Category hobby = categories.create("Hobby", false, false);
+        long preset = presets.upsert("Hobby spend", "Hobby", null, null, null, null, null).id();
+
+        controller.update(hobby.id(), body("name", "Hobbies"));
+        assertThat(presets.findById(preset)).get().extracting(FilterPreset::category).isEqualTo("Hobbies");
+        changeLog.undo(changeLog.recent(1).get(0).id());
+        assertThat(presets.findById(preset)).get().extracting(FilterPreset::category).isEqualTo("Hobby");
+
+        controller.delete(hobby.id());
+        assertThat(presets.findById(preset)).get().extracting(FilterPreset::category).isEqualTo("Other");
+        changeLog.undo(changeLog.recent(1).get(0).id());
+        assertThat(presets.findById(preset)).get().extracting(FilterPreset::category).isEqualTo("Hobby");
     }
 }

@@ -299,7 +299,7 @@ export function addTransactionTag(id: number, name: string) {
 
 /** Untags a transaction; the tag itself remains for whatever other transactions carry it. */
 export function removeTransactionTag(id: number, name: string) {
-  return request<{ ok: true; tags: string[] }>(`/transactions/${id}/tags/${encodeURIComponent(name)}`, {
+  return request<{ ok: true; tags: string[] }>(`/transactions/${id}/tags?name=${encodeURIComponent(name)}`, {
     method: "DELETE",
   });
 }
@@ -490,7 +490,7 @@ export function fetchTags() {
 
 /** Deletes a tag everywhere it's applied — the tag itself, not just one transaction's use of it. */
 export function deleteTag(name: string) {
-  return request<{ ok: true; transactionsUntagged: number }>(`/tags/${encodeURIComponent(name)}`, {
+  return request<{ ok: true; transactionsUntagged: number }>(`/tags?name=${encodeURIComponent(name)}`, {
     method: "DELETE",
   });
 }
