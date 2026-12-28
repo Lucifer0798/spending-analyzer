@@ -7,6 +7,8 @@ public record UploadResponse(
         int inserted,
         int preCategorized,
         @JsonProperty("skippedDuplicates") int skippedDuplicates,
+        /** Rows left out because their date, description or amount couldn't be read. */
+        @JsonProperty("unreadable") int unreadable,
         @JsonProperty("parsed") int parsed,
         @JsonProperty("accountId") long accountId,
         @JsonProperty("accountName") String accountName,

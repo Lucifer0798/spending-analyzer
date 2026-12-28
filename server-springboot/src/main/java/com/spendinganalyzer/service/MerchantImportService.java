@@ -11,8 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.io.StringReader;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -87,8 +87,7 @@ public class MerchantImportService {
         List<String> errors = new ArrayList<>();
         Set<String> seenBands = new HashSet<>();
 
-        try (InputStreamReader reader = new InputStreamReader(input, StandardCharsets.UTF_8);
-             CSVParser parser = format.parse(reader)) {
+        try (CSVParser parser = format.parse(new StringReader(StatementText.decode(input.readAllBytes())))) {
 
             // The export writes a byte-order mark for Excel's sake; it arrives glued to the first
             // header name, so match headers with it stripped or a round trip would fail on its own file.
@@ -147,8 +146,8 @@ public class MerchantImportService {
                     rules.add(new ImportedRule(key, category, min, max, source));
                 }
             }
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            // Commons CSV's way of saying the file isn't CSV it can read (duplicate headers, etc.).
+        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException e) {
+            // Commons CSV's ways of saying the file isn't CSV it can read (a quote never closed, etc.).
             throw new ImportException(List.of("Couldn't read the file as CSV: " + e.getMessage()));
         }
 

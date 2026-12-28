@@ -122,6 +122,40 @@ class OfxParserTest {
     }
 
     @Test
+    @DisplayName("counts what it couldn't read, but not a zero amount")
+    void countsUnreadableTransactions() throws IOException {
+        String text = SGML
+                .replace("<DTPOSTED>20260915", "<DTPOSTED>2026")
+                .replace("<TRNAMT>-12.99", "<TRNAMT>0.00");
+
+        assertThat(parse(text, StandardCharsets.US_ASCII).unreadable()).isEqualTo(1);
+        assertThat(parse(SGML, StandardCharsets.US_ASCII).unreadable()).isZero();
+    }
+
+    @Test
+    @DisplayName("reads an amount whichever way the bank writes thousands; a lone comma is the decimal point")
+    void readsGroupedAmounts() {
+        assertThat(OfxParser.amount("-1234.56")).isEqualByComparingTo("-1234.56");
+        assertThat(OfxParser.amount("+12,99")).isEqualByComparingTo("12.99");
+        assertThat(OfxParser.amount("-1,234")).isEqualByComparingTo("-1.234");
+        assertThat(OfxParser.amount("1.234,56")).isEqualByComparingTo("1234.56");
+        assertThat(OfxParser.amount("1,234.56")).isEqualByComparingTo("1234.56");
+        assertThat(OfxParser.amount("-1.234.567,89")).isEqualByComparingTo("-1234567.89");
+        assertThat(OfxParser.amount("1,234,567")).isEqualByComparingTo("1234567");
+        assertThat(OfxParser.amount("abc")).isNull();
+        assertThat(OfxParser.amount(null)).isNull();
+    }
+
+    @Test
+    @DisplayName("an entity that stands for no character is left as it's written")
+    void keepsInvalidEntities() throws IOException {
+        String text = SGML.replace("BLUE BOTTLE COFFEE", "A&#66;C &#xE9; &#ABC; &#99999999999; &#x110000;");
+
+        assertThat(parse(text, StandardCharsets.US_ASCII).transactions().get(0).description())
+                .isEqualTo("ABC é &#ABC; &#99999999999; &#x110000; - POS PURCHASE");
+    }
+
+    @Test
     @DisplayName("a transaction whose closing tag is missing ends at the next one")
     void unclosedTransactionEndsAtTheNext() throws IOException {
         String text = SGML.replace("<NAME>BLUE BOTTLE COFFEE<MEMO>POS PURCHASE</STMTTRN>", "<NAME>BLUE BOTTLE COFFEE");

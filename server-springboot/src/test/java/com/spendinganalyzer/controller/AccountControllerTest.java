@@ -54,6 +54,16 @@ class AccountControllerTest {
     }
 
     @Test
+    @DisplayName("a type or currency sent as null means the same as leaving it out")
+    void nullMeansTheDefault() {
+        ResponseEntity<?> response = controller.create(body("name", "Checking", "type", null, "currency", null));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(((Account) response.getBody()).type()).isEqualTo("checking");
+        assertThat(((Account) response.getBody()).currency()).isEqualTo("USD");
+    }
+
+    @Test
     @DisplayName("accepts any valid ISO 4217 code, not just the curated dropdown list")
     void acceptsAnyValidIsoCode() {
         // CHF is in the curated list; this only proves the currency itself is honored, not that

@@ -120,6 +120,7 @@ public class CategorizationService {
         return rules.stream().map(MerchantCategory::updatedAt).filter(Objects::nonNull).max(String::compareTo).orElse("");
     }
 
+    @Transactional
     public CategorizeResponse categorizeAll() {
         return categorizeAll(null);
     }
@@ -129,7 +130,11 @@ public class CategorizationService {
      * recognise them -- and, when {@code batchId} names an upload, also counts that upload's rows on
      * their own. An import summary uses those, so its numbers add up to what the file brought in
      * rather than including rows from earlier statements that happened to be categorized alongside.
+     *
+     * <p>One transaction for the lot: on their own, each row's update is a separate sync to disk, and
+     * a year's statement took longer to categorize than to read.
      */
+    @Transactional
     public CategorizeResponse categorizeAll(String batchId) {
         List<Transaction> uncategorized = transactionRepository.findUncategorized();
         if (uncategorized.isEmpty()) {

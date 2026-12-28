@@ -6,11 +6,6 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.Charset;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -35,8 +30,12 @@ import java.util.regex.Pattern;
 @Service
 public class OfxParser {
 
-    /** What one statement holds, and the currency it states (null when it doesn't say). */
-    public record Statement(List<ParsedTransaction> transactions, String currency) {}
+    /**
+     * What one statement holds, and the currency it states (null when it doesn't say).
+     *
+     * @param unreadable transactions left out for want of a usable date or amount
+     */
+    public record Statement(List<ParsedTransaction> transactions, String currency, int unreadable) {}
 
     private static final String OPEN = "<STMTTRN>";
     private static final String CLOSE = "</STMTTRN>";
@@ -46,7 +45,7 @@ public class OfxParser {
     private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(x?)([0-9A-Fa-f]+);");
 
     public Statement parse(InputStream input) throws IOException {
-        String text = decode(input.readAllBytes());
+        String text = StatementText.decode(input.readAllBytes());
         if (!text.toUpperCase(Locale.ROOT).contains("<OFX>")) {
             throw new FileParsingService.ParseException(
                     "This doesn't look like an OFX/QFX statement -- there's no <OFX> section in it.");
@@ -66,11 +65,19 @@ public class OfxParser {
         String currencyCode = currency.find() ? currency.group(1).toUpperCase(Locale.ROOT) : null;
 
         List<ParsedTransaction> transactions = new ArrayList<>();
+        int unreadable = 0;
         for (String block : transactionBlocks(text)) {
-            ParsedTransaction t = toTransaction(fields(block));
-            if (t != null) transactions.add(t);
+            Map<String, String> fields = fields(block);
+            ParsedTransaction t = toTransaction(fields);
+            if (t != null) {
+                transactions.add(t);
+            } else {
+                // A zero amount is a real, empty transaction, not one that couldn't be read.
+                BigDecimal amount = amount(fields.get("TRNAMT"));
+                if (amount == null || amount.signum() != 0) unreadable++;
+            }
         }
-        return new Statement(transactions, currencyCode);
+        return new Statement(transactions, currencyCode, unreadable);
     }
 
     /**
@@ -145,17 +152,16 @@ public class OfxParser {
         }
     }
 
-    /** OFX amounts are plain decimals, but some European banks write the decimal point as a comma. */
+    /**
+     * OFX amounts are plain decimals with no thousands separators, but some European banks write the
+     * decimal point as a comma -- so a single comma always is one here, even in "1,234". Banks that
+     * group thousands anyway are read as any other statement's amounts are.
+     */
     static BigDecimal amount(String value) {
         if (value == null) return null;
-        String v = value.replace(" ", "").replace("+", "");
-        if (v.contains(",") && !v.contains(".")) v = v.replace(',', '.');
-        else v = v.replace(",", "");
-        try {
-            return new BigDecimal(v);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        int comma = value.indexOf(',');
+        boolean decimalComma = comma >= 0 && comma == value.lastIndexOf(',') && value.indexOf('.') < 0;
+        return StatementAmounts.ALONE.parse(decimalComma ? value.replace(',', '.') : value);
     }
 
     /**
@@ -179,32 +185,25 @@ public class OfxParser {
         return text.replaceAll("\\s+", " ").trim();
     }
 
+    /** The character an entity stands for -- or the entity as it's written, when there isn't one. */
+    private static String character(Matcher entity) {
+        try {
+            int codePoint = Integer.parseInt(entity.group(2), entity.group(1).isEmpty() ? 10 : 16);
+            return Character.isValidCodePoint(codePoint) ? Character.toString(codePoint) : entity.group();
+        } catch (NumberFormatException e) {
+            return entity.group(); // "&#ABC;": hex digits with no x to say so
+        }
+    }
+
     private static String unescape(String value) {
         Matcher m = NUMERIC_ENTITY.matcher(value);
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
-            int codePoint = Integer.parseInt(m.group(2), m.group(1).isEmpty() ? 10 : 16);
-            m.appendReplacement(sb, Matcher.quoteReplacement(new String(Character.toChars(codePoint))));
+            m.appendReplacement(sb, Matcher.quoteReplacement(character(m)));
         }
         m.appendTail(sb);
         return sb.toString()
                 .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
                 .replace("&apos;", "'").replace("&nbsp;", " ").replace("&amp;", "&");
-    }
-
-    /**
-     * UTF-8 when the bytes are valid UTF-8 (every OFX 2 file, and many 1.x ones), otherwise
-     * Windows-1252 -- what OFX 1.x's {@code CHARSET:1252} header means and what most banks send.
-     */
-    private static String decode(byte[] bytes) {
-        try {
-            return StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes))
-                    .toString();
-        } catch (CharacterCodingException e) {
-            return new String(bytes, Charset.forName("windows-1252"));
-        }
     }
 }

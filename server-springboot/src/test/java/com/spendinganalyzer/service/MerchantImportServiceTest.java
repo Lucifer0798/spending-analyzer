@@ -11,6 +11,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -193,5 +194,21 @@ class MerchantImportServiceTest {
                     assertThat(errors).hasSize(MerchantImportService.MAX_REPORTED_ERRORS + 1);
                     assertThat(errors.get(errors.size() - 1)).isEqualTo("…and 3 more.");
                 });
+    }
+
+    @Test
+    @DisplayName("a quotation mark that's never closed is refused as a broken file, not a server error")
+    void refusesUnclosedQuotationMark() {
+        assertThatThrownBy(() -> parse("merchant_key,category\nNETFLIX,\"Subscriptions\nSPOTIFY,Subscriptions\n"))
+                .isInstanceOf(MerchantImportService.ImportException.class);
+    }
+
+    @Test
+    @DisplayName("a file saved by Excel as plain CSV keeps the accents in merchant names")
+    void readsWindows1252() throws Exception {
+        var rules = service.parse(new ByteArrayInputStream(
+                "merchant_key,category\nCAFÉ NOIR,Groceries\n".getBytes(Charset.forName("windows-1252"))));
+
+        assertThat(rules).extracting(MerchantImportService.ImportedRule::merchantKey).containsExactly("CAFÉ NOIR");
     }
 }

@@ -1,8 +1,10 @@
 package com.spendinganalyzer.controller;
 
 import com.spendinganalyzer.dto.ColumnDetectionResult;
+import com.spendinganalyzer.dto.ErrorResponse;
 import com.spendinganalyzer.dto.UploadResponse;
 import com.spendinganalyzer.model.Account;
+import com.spendinganalyzer.repository.AccountRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +30,9 @@ class UploadControllerTest {
 
     @Autowired
     private TransactionRepository transactions;
+
+    @Autowired
+    private AccountRepository accounts;
 
     private static MockMultipartFile csv(String content) {
         return new MockMultipartFile("file", "statement.csv", "text/csv", content.getBytes(StandardCharsets.UTF_8));
@@ -96,5 +101,38 @@ class UploadControllerTest {
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(((UploadResponse) response.getBody()).inserted()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("says how many rows it had to leave out, and refuses a file where that's all of them")
+    void reportsUnreadableRows() {
+        var some = controller.upload(csv("""
+                Date,Description,Amount
+                2026-05-01,COFFEE SHOP,-4.50
+                sometime,LUNCH,-9.00
+                2026-05-03,DINNER,lots
+                """), Account.DEFAULT_ID, true, null, null, null, null, null, null);
+        assertThat(((UploadResponse) some.getBody()).inserted()).isEqualTo(1);
+        assertThat(((UploadResponse) some.getBody()).unreadable()).isEqualTo(2);
+
+        var all = controller.upload(csv("""
+                Date,Description,Amount
+                sometime,LUNCH,-9.00
+                """), Account.DEFAULT_ID, true, null, null, null, null, null, null);
+        assertThat(all.getStatusCode().value()).isEqualTo(400);
+        assertThat(((ErrorResponse) all.getBody()).error()).contains("None of the file's 1 row could be read");
+    }
+
+    @Test
+    @DisplayName("won't import into an archived account, where the statement would be out of sight")
+    void refusesArchivedAccount() {
+        long archived = accounts.create("Old bank", Account.TYPES.get(0), "USD").id();
+        accounts.update(archived, null, null, true, null);
+
+        var response = controller.upload(csv("Date,Description,Amount\n2026-05-01,COFFEE SHOP,-4.50\n"),
+                archived, true, null, null, null, null, null, null);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(((ErrorResponse) response.getBody()).error()).contains("Old bank is archived");
     }
 }

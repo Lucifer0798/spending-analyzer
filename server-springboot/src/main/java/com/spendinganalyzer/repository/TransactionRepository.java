@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -60,6 +61,11 @@ public class TransactionRepository {
         return rs.wasNull() ? null : v;
     }
 
+    /**
+     * In one transaction, so an import is all there or not at all -- and quick: on their own, SQLite
+     * syncs every row to disk, and 5,000 took nine seconds rather than under one.
+     */
+    @Transactional
     public void insertBatch(List<ParsedTransaction> transactions, String batchId, long accountId) {
         String sql = """
                 INSERT INTO transactions (date, description, amount, type, category, category_source, upload_batch_id, account_id, external_id)

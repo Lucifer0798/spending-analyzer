@@ -53,8 +53,9 @@ public class AccountController {
     @PostMapping("/accounts")
     public ResponseEntity<?> create(@RequestBody Map<String, String> body) {
         String name = body.get("name") == null ? "" : body.get("name").trim();
-        String type = body.getOrDefault("type", "checking");
-        String currency = body.getOrDefault("currency", "USD");
+        // Not getOrDefault: a null sent for either is as good as leaving it out.
+        String type = body.get("type") != null ? body.get("type") : "checking";
+        String currency = body.get("currency") != null ? body.get("currency") : "USD";
 
         if (name.isEmpty()) {
             return ResponseEntity.badRequest().body(new ErrorResponse("name is required."));
