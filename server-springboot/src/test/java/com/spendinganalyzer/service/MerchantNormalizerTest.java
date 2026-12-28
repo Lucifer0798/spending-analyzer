@@ -65,6 +65,8 @@ class MerchantNormalizerTest {
         assertThat(MerchantNormalizer.normalize("CORNER SHOP    452")).isEqualTo("CORNER SHOP");
         assertThat(MerchantNormalizer.normalize("A##B SHOP")).isEqualTo("A##B SHOP");
         assertThat(MerchantNormalizer.normalize("ROUTE  101  DINER")).isEqualTo("ROUTE 101 DINER");
+        assertThat(MerchantNormalizer.normalize("STUDIO 54")).isEqualTo("STUDIO 54");
+        assertThat(MerchantNormalizer.normalize("SHOP123")).isEqualTo("SHOP123");
     }
 
     @ParameterizedTest
