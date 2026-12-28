@@ -19,7 +19,7 @@ class DayFirstDatesMigrationTest {
     private Path folder;
 
     @Test
-    @DisplayName("turns around an import whose dates only make sense day first, and leaves every other alone")
+    @DisplayName("turns around an import that only makes sense day first; in any other, only a date that can't exist")
     void repairsOnlyWhatItCanTell() {
         String url = "jdbc:sqlite:" + folder.resolve("old.sqlite");
         migrate(url, "34");
@@ -35,7 +35,7 @@ class DayFirstDatesMigrationTest {
         assertThat(dates(db, "day first")).containsExactly("2026-12-25", "2026-12-03", "2026-12-12", "2027-01-31");
         assertThat(dates(db, "month first")).containsExactly("2026-12-25", "2026-12-03");
         assertThat(dates(db, "could be either")).containsExactly("2026-03-12", "2026-04-12");
-        assertThat(dates(db, "partly corrected by hand")).containsExactly("2026-25-12", "2026-12-28", "2026-03-12");
+        assertThat(dates(db, "partly corrected by hand")).containsExactly("2026-12-25", "2026-12-28", "2026-03-12");
         assertThat(dates(db, "nonsense")).containsExactly("2026-45-12", "2026-03-12");
     }
 

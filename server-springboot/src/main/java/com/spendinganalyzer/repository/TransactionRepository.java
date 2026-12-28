@@ -5,9 +5,12 @@ import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.model.Transaction;
 import com.spendinganalyzer.service.AmountSearch;
 import com.spendinganalyzer.service.MerchantNormalizer;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -520,6 +523,17 @@ public class TransactionRepository {
                   split_share = :splitShare, split_note = :splitNote, note = :note
                 WHERE id = :id
                 """, storedColumns(t));
+    }
+
+    /**
+     * Turns dates the right way around that were read month first in a day-first statement, by running
+     * V35 again -- for a backup from before it, restored since. Changes nothing where nothing is wrong.
+     */
+    public void repairMisreadDates() {
+        jdbc.getJdbcTemplate().execute((ConnectionCallback<Void>) connection -> {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V35__day_first_dates.sql"));
+            return null;
+        });
     }
 
     /** Ids of every row an upload added -- what undoing that import removes. */
