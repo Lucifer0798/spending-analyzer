@@ -437,6 +437,13 @@ The service takes a `Clock` (package-private constructor, `@Autowired` on the pu
 pin today. Irregular spending is deliberately not modelled -- a fitted "daily burn" would be a
 second forecast with its own failure modes; the UI says the result is the optimistic case instead.
 
+**Don't strip the end of a description with a plain `x+$` regex.** `\s+\d{3,}\s*$` retries a long run
+of spaces from each of its characters, so one cell of 40,000 took seconds. `MerchantNormalizer` scans
+back from the end instead; a lookbehind (`(?<!\s)\s+...`, as in `RefundMatchingService`) is just as
+fast, but CodeQL ignores it and still reports polynomial ReDoS. Both have 5-second timeout tests.
+CodeQL's PR check only covers alerts a PR adds -- two of these sat open on `main` for months -- so
+look at `main`'s own alerts too.
+
 **OFX import stores the FITID and matches on it first; everything else is unchanged.**
 `OfxParser` (its own service, not more of `FileParsingService`) reads SGML 1.x and XML 2.x the same
 way: each `<STMTTRN>...</STMTTRN>` block, then every `<TAG>value` up to the next `<` -- aggregates

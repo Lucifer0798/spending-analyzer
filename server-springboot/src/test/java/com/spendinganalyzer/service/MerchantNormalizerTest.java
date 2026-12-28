@@ -2,6 +2,9 @@ package com.spendinganalyzer.service;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -52,5 +55,29 @@ class MerchantNormalizerTest {
         assertThat(MerchantNormalizer.normalize("#999")).isNotEmpty();
         assertThat(MerchantNormalizer.normalize("12345"))
                 .isNotEqualTo(MerchantNormalizer.normalize("67890"));
+    }
+
+    @Test
+    @DisplayName("strips a whole run of trailing marks, and leaves marks and digits inside a name alone")
+    void runsOfMarksAndSpaces() {
+        assertThat(MerchantNormalizer.normalize("CORNER SHOP ##")).isEqualTo("CORNER SHOP");
+        assertThat(MerchantNormalizer.normalize("CORNER SHOP *#*  ")).isEqualTo("CORNER SHOP");
+        assertThat(MerchantNormalizer.normalize("CORNER SHOP    452")).isEqualTo("CORNER SHOP");
+        assertThat(MerchantNormalizer.normalize("A##B SHOP")).isEqualTo("A##B SHOP");
+        assertThat(MerchantNormalizer.normalize("ROUTE  101  DINER")).isEqualTo("ROUTE 101 DINER");
+        assertThat(MerchantNormalizer.normalize("STUDIO 54")).isEqualTo("STUDIO 54");
+        assertThat(MerchantNormalizer.normalize("SHOP123")).isEqualTo("SHOP123");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" ", "#", "*"})
+    // A separate thread, so a regression fails here instead of hanging the build: regex matching
+    // never checks for interruption.
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @DisplayName("stays linear on a very long run in the middle of a description")
+    void linearOnLongRuns(String repeated) {
+        // Retrying from each character of the run is ~10^10 steps here, close to a minute.
+        assertThat(MerchantNormalizer.normalize("SHOP" + repeated.repeat(100_000) + "B!"))
+                .startsWith("SHOP").endsWith("B!");
     }
 }

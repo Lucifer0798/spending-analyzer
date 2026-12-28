@@ -16,6 +16,7 @@ import com.spendinganalyzer.repository.TransactionRepository;
 import com.spendinganalyzer.service.RefundMatchingService.PairRef;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -102,6 +103,15 @@ class RefundMatchingTest {
         assertThat(RefundMatchingService.hasRefundWord("Amazon refund")).isTrue();
         assertThat(RefundMatchingService.hasRefundWord("CREDIT: SHOE PALACE")).isFalse();
         assertThat(RefundMatchingService.hasRefundWord("RETURNING CUSTOMER BONUS")).isFalse();
+    }
+
+    @Test
+    // On its own thread for the same reason as in MerchantNormalizerTest.
+    @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @DisplayName("reading a credit's merchant stays linear on a very long run of punctuation")
+    void linearOnLongPunctuation() {
+        assertThat(RefundMatchingService.refundMerchantOf("REFUND SHOP" + "-".repeat(100_000) + "B!"))
+                .startsWith("SHOP-").endsWith("B!");
     }
 
     @Test
