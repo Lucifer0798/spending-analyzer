@@ -14,6 +14,8 @@ import com.spendinganalyzer.repository.TransactionRepository;
 import com.spendinganalyzer.service.RefundMatchingService.PairRef;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.ResponseEntity;
@@ -106,6 +108,35 @@ class OwedServiceTest {
         // No capitalized name past the first word: every word that isn't about the split, as before.
         assertThat(OwedService.namesIn("sam owes half")).containsExactly("sam");
         assertThat(OwedService.namesIn("SAM OWES HALF")).containsExactly("sam");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {
+            // The first person counts too when each is given a part...
+            "Sam $20, Jo $10          | jo,sam",
+            "Sam 20 Jo 10             | jo,sam",
+            "Sam (20), Jo (10)        | jo,sam",
+            "Sam 50%, Jo 50%          | jo,sam",
+            "Sam: half, Jo: half      | jo,sam",
+            "Sam - £12.50, Jo - £8    | jo,sam",
+            "Sam a third, Jo the rest | jo,sam",
+            // ...or the names are joined some other way than with "and".
+            "Sam + Jo                 | jo,sam",
+            "Sam/Jo                   | jo,sam",
+            // What was bought isn't a person, with a number after it or not.
+            "Pizza 20 with Sam        | sam",
+            "Tickets 2 for Sam        | sam",
+            "Tickets 2, Jo            | jo",
+            "Movie: Jo                | jo",
+            // Nor is when it was.
+            "Dinner in November, Jo   | jo",
+            "Jo owes since Sunday     | jo",
+            "sam last weekend         | sam",
+            "Lunch with April and May | april,may",
+    })
+    @DisplayName("finds everyone a note names, whichever way it lists them, and nothing else")
+    void namesInLists(String note, String names) {
+        assertThat(OwedService.namesIn(note)).containsExactlyInAnyOrder(names.split(","));
     }
 
     @Test

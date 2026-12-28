@@ -3,7 +3,9 @@ package com.spendinganalyzer.service;
 import com.spendinganalyzer.dto.GoalFundingPlan;
 import com.spendinganalyzer.dto.GoalFundingSuggestion;
 import com.spendinganalyzer.dto.GoalProgress;
+import com.spendinganalyzer.model.Account;
 import com.spendinganalyzer.model.ParsedTransaction;
+import com.spendinganalyzer.repository.AccountRepository;
 import com.spendinganalyzer.repository.GoalContributionRepository;
 import com.spendinganalyzer.repository.GoalRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
@@ -40,6 +42,9 @@ class GoalServiceTest {
 
     @Autowired
     private TransactionRepository transactions;
+
+    @Autowired
+    private AccountRepository accounts;
 
     /** A fixed instant so a pace projection can be asserted exactly instead of racing the clock. */
     private GoalService serviceAsOf(LocalDate today) {
@@ -192,7 +197,7 @@ class GoalServiceTest {
     private void seedMonth(String month, double income, double spend) {
         transactions.insertBatch(List.of(
                 new ParsedTransaction(month + "-01", "PAYROLL", income, "credit", "Income"),
-                new ParsedTransaction(month + "-15", "SUPERMARKET", spend, "debit", "Groceries")
+                new ParsedTransaction(month + "-28", "SUPERMARKET", spend, "debit", "Groceries")
         ), "funding-test-" + month, 1L);
     }
 
@@ -300,6 +305,58 @@ class GoalServiceTest {
 
         assertThat(plan.monthsMeasured()).isEqualTo(3);
         assertThat(plan.monthlySurplus()).isEqualTo(1000.0);   // (1000 + 500 + 1500) / 3
+    }
+
+    @Test
+    @DisplayName("a month only partly imported isn't averaged into the surplus, each currency judged by its own accounts")
+    void surplusLeavesOutAPartialMonth() {
+        seedMonth("2026-04", 3000, 2000);
+        seedMonth("2026-05", 3000, 2000);
+        // June so far: paid on the 1st, and no rent or shopping on record yet.
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-06-01", "PAYROLL", 3000.0, "credit", "Income")),
+                "june-so-far", 1L);
+        // An account in euros that is up to date doesn't make the dollar accounts so.
+        long euros = accounts.create("Euro account", Account.TYPES.get(0), "EUR").id();
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-06-30", "ALDI", 10.0, "debit", "Groceries")),
+                "june-euros", euros);
+        goals.create("Anything", 1000.0, null, "USD");
+
+        GoalFundingPlan plan = serviceAsOf(FUNDING_TODAY).fundingPlan().get(0);
+
+        assertThat(plan.monthsMeasured()).isEqualTo(2);
+        assertThat(plan.monthlySurplus()).isEqualTo(1000.0);
+    }
+
+    @Test
+    @DisplayName("with nothing but a partly imported month, that's what the surplus comes from")
+    void surplusFromAPartialMonthAlone() {
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-06-05", "PAYROLL", 3000.0, "credit", "Income"),
+                new ParsedTransaction("2026-06-10", "SUPERMARKET", 500.0, "debit", "Groceries")), "june-only", 1L);
+        goals.create("Anything", 1000.0, null, "USD");
+
+        GoalFundingPlan plan = serviceAsOf(FUNDING_TODAY).fundingPlan().get(0);
+
+        assertThat(plan.monthsMeasured()).isEqualTo(1);
+        assertThat(plan.monthlySurplus()).isEqualTo(2500.0);
+    }
+
+    @Test
+    @DisplayName("a pace that would take over a century projects no date, and doesn't fail")
+    void paceTooSlowToProject() {
+        long slow = goals.create("House", 500_000.0, null, "USD").id();
+        contributions.add(slow, 1.0, "2026-06-01", null);
+        long slowest = goals.create("Yacht", 1e15, null, "USD").id();   // further off than a date can say
+        contributions.add(slowest, 0.01, "2026-06-01", null);
+        seedMonth("2026-06", 2000.01, 2000);   // a cent of surplus to share out
+
+        GoalService service = serviceAsOf(FUNDING_TODAY);
+        assertThat(service.progress()).hasSize(2).allSatisfy(g -> {
+            assertThat(g.monthlyPace()).isPositive();
+            assertThat(g.projectedCompletionDate()).isNull();
+        });
+        assertThat(service.fundingPlan().get(0).goals()).hasSize(2)
+                .allSatisfy(g -> assertThat(g.projectedCompletionDate()).isNull());
     }
 
     @Test

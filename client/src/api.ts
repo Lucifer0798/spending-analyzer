@@ -299,7 +299,7 @@ export function addTransactionTag(id: number, name: string) {
 
 /** Untags a transaction; the tag itself remains for whatever other transactions carry it. */
 export function removeTransactionTag(id: number, name: string) {
-  return request<{ ok: true; tags: string[] }>(`/transactions/${id}/tags/${encodeURIComponent(name)}`, {
+  return request<{ ok: true; tags: string[] }>(`/transactions/${id}/tags?name=${encodeURIComponent(name)}`, {
     method: "DELETE",
   });
 }
@@ -490,7 +490,7 @@ export function fetchTags() {
 
 /** Deletes a tag everywhere it's applied — the tag itself, not just one transaction's use of it. */
 export function deleteTag(name: string) {
-  return request<{ ok: true; transactionsUntagged: number }>(`/tags/${encodeURIComponent(name)}`, {
+  return request<{ ok: true; transactionsUntagged: number }>(`/tags?name=${encodeURIComponent(name)}`, {
     method: "DELETE",
   });
 }
@@ -563,8 +563,11 @@ export function createGoal(goal:{ name: string; target_amount: number; target_da
   return request<Goal>("/goals", { method: "POST", body: JSON.stringify(goal) });
 }
 
-/** Any subset of the editable fields; omitted fields are left unchanged. Currency can't be changed once set. */
-export function updateGoal(id: number, changes: { name?: string; target_amount?: number; target_date?: string }) {
+/**
+ * Any subset of the editable fields; omitted fields are left unchanged, and a null `target_date` takes
+ * the deadline off. Currency can't be changed once set.
+ */
+export function updateGoal(id: number, changes: { name?: string; target_amount?: number; target_date?: string | null }) {
   return request<Goal>(`/goals/${id}`, { method: "PATCH", body: JSON.stringify(changes) });
 }
 

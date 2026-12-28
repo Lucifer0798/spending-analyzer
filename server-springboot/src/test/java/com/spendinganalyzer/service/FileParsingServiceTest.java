@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -17,6 +18,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class FileParsingServiceTest {
 
     private final FileParsingService service = new FileParsingService();
+
+    private FileParsingService.ParsedFile read(byte[] csv) throws IOException {
+        return service.readCsv(new ByteArrayInputStream(csv), FileParsingService.ColumnMapping.AUTO, "USD");
+    }
 
     private List<ParsedTransaction> parse(String csv) throws IOException {
         return service.parseCsv(new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)));
@@ -137,6 +142,121 @@ class FileParsingServiceTest {
 
         assertThat(result).extracting(ParsedTransaction::description)
                 .containsExactly("GOOD ROW", "ANOTHER GOOD ROW");
+    }
+
+    @Test
+    @DisplayName("counts the rows it couldn't read, but not blank ones or zero amounts")
+    void countsUnreadableRows() throws IOException {
+        var file = read("""
+                Date,Description,Amount
+                2026-05-01,GOOD ROW,-10.00
+                2026-02-30,NO SUCH DAY,-10.00
+                2026-05-02,PENDING,n/a
+                2026-05-03,,-10.00
+                2026-05-04,ZERO AMOUNT,0.00
+                ,,
+                """.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(file.transactions()).extracting(ParsedTransaction::description).containsExactly("GOOD ROW");
+        assertThat(file.unreadable()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("a date that can only be day first settles the order for every row")
+    void dayFirstStatement() throws IOException {
+        var result = parse("""
+                Date,Description,Amount
+                03/12/2026,EARLY DECEMBER,-10.00
+                25/12/2026,CHRISTMAS,-20.00
+                """);
+
+        assertThat(result).extracting(ParsedTransaction::date).containsExactly("2026-12-03", "2026-12-25");
+    }
+
+    @Test
+    @DisplayName("a statement that marks only credits reads its bare amounts as money out")
+    void bareAmountsNextToMarkedCredits() throws IOException {
+        var result = parse("""
+                Date,Description,Amount
+                2026-05-01,GROCER,120.00
+                2026-05-02,PAYMENT RECEIVED,500.00 Cr
+                """);
+
+        assertThat(result).extracting(ParsedTransaction::type).containsExactly("debit", "credit");
+        assertThat(result).extracting(ParsedTransaction::amount).containsExactly(120.00, 500.00);
+    }
+
+    @Test
+    @DisplayName("separate debit and credit columns decide the direction, whatever sign the amount carries")
+    void columnDecidesDirection() throws IOException {
+        var result = parse("""
+                Date,Description,Debit,Credit
+                2026-05-01,RENT,-1200.00,0.00
+                2026-05-02,REFUND,0.00,45.00
+                2026-05-03,NOTHING HAPPENED,0.00,0.00
+                """);
+
+        assertThat(result).extracting(ParsedTransaction::type).containsExactly("debit", "credit");
+        assertThat(result).extracting(ParsedTransaction::amount).containsExactly(1200.00, 45.00);
+    }
+
+    @Test
+    @DisplayName("ignores a column with no name, as a trailing comma in every row leaves behind")
+    void ignoresUnnamedColumn() throws IOException {
+        var result = parse("""
+                Date,Description,Amount,,
+                2026-05-01,COFFEE SHOP,-4.50,,
+                """);
+
+        assertThat(result).singleElement().extracting(ParsedTransaction::description).isEqualTo("COFFEE SHOP");
+    }
+
+    @Test
+    @DisplayName("keeps a description with a stray quotation mark in it")
+    void keepsStrayQuotationMark() throws IOException {
+        var result = parse("""
+                Date,Description,Amount
+                2026-05-01,"JOE"S DINER,-14.50
+                2026-05-02,NEXT ROW,-1.00
+                """);
+
+        assertThat(result).extracting(ParsedTransaction::description).containsExactly("JOES DINER", "NEXT ROW");
+    }
+
+    @Test
+    @DisplayName("a quotation mark that's never closed is refused with the row, not read as one endless field")
+    void refusesUnclosedQuotationMark() {
+        assertThatThrownBy(() -> parse("""
+                Date,Description,Amount
+                2026-05-01,FIRST,-1.00
+                2026-05-02,"SECOND,-2.00
+                2026-05-03,THIRD,-3.00
+                """))
+                .isInstanceOf(FileParsingService.ParseException.class)
+                .hasMessageStartingWith("Row 3 ").hasMessageContaining("quotation mark");
+        assertThatThrownBy(() -> parse("\"Date,Description,Amount\n2026-05-01,FIRST,-1.00\n"))
+                .isInstanceOf(FileParsingService.ParseException.class)
+                .hasMessageContaining("quotation mark");
+    }
+
+    @Test
+    @DisplayName("a file with nothing in its first row says so")
+    void refusesFileWithoutHeaders() {
+        assertThatThrownBy(() -> parse(",,\n2026-05-01,COFFEE,-1.00\n"))
+                .isInstanceOf(FileParsingService.ParseException.class)
+                .hasMessageContaining("no column names");
+    }
+
+    @Test
+    @DisplayName("reads a CSV saved in Windows-1252 or as Excel's Unicode text, accents and pound signs included")
+    void readsOtherEncodings() throws IOException {
+        String csv = "Date,Description,Amount\n2026-05-01,CAFÉ NOIR,-£12.50\n";
+
+        for (byte[] bytes : List.of(csv.getBytes(Charset.forName("windows-1252")), csv.getBytes(StandardCharsets.UTF_16),
+                withBom(csv), csv.getBytes(StandardCharsets.UTF_8))) {
+            assertThat(read(bytes).transactions()).containsExactly(
+                    new ParsedTransaction("2026-05-01", "CAFÉ NOIR", 12.50, "debit", null));
+        }
     }
 
     @Test

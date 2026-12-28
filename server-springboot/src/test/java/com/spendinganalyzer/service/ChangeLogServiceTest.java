@@ -1,13 +1,20 @@
 package com.spendinganalyzer.service;
 
+import com.spendinganalyzer.controller.AccountController;
+import com.spendinganalyzer.controller.BudgetController;
 import com.spendinganalyzer.controller.CategorizeController;
+import com.spendinganalyzer.controller.CategoryController;
 import com.spendinganalyzer.controller.ChangeLogController;
 import com.spendinganalyzer.controller.TransactionController;
 import com.spendinganalyzer.controller.UploadController;
 import com.spendinganalyzer.model.Account;
+import com.spendinganalyzer.model.Category;
 import com.spendinganalyzer.model.MerchantCategory;
 import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.model.Transaction;
+import com.spendinganalyzer.repository.AccountRepository;
+import com.spendinganalyzer.repository.BudgetRepository;
+import com.spendinganalyzer.repository.CategoryRepository;
 import com.spendinganalyzer.repository.KeywordRuleRepository;
 import com.spendinganalyzer.repository.MerchantCategoryRepository;
 import com.spendinganalyzer.repository.TagRepository;
@@ -36,6 +43,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class ChangeLogServiceTest {
 
+    @Autowired private AccountController accountsApi;
+    @Autowired private BudgetController budgetsApi;
+    @Autowired private CategoryController categoriesApi;
+    @Autowired private AccountRepository accounts;
+    @Autowired private BudgetRepository budgets;
+    @Autowired private CategoryRepository categories;
     @Autowired private ChangeLogService changeLog;
     @Autowired private ChangeLogController history;
     @Autowired private TransactionController transactionsApi;
@@ -161,12 +174,15 @@ class ChangeLogServiceTest {
         transactions.updateCategory(id, "Other", "rule");
         keywordRules.create("VET", "Healthcare");
 
-        categorize.reapplyRules(false);
+        assertThat(categorize.reapplyRules(true).getHeaders().getFirst("X-Change-Id")).isNull();   // a preview
+        var applied = categorize.reapplyRules(false);
         assertThat(get(id).category()).isEqualTo("Healthcare");
         assertThat(latest().summary()).isEqualTo("Re-applied keyword rules (1 changed)");
+        assertThat(applied.getHeaders().getFirst("X-Change-Id")).isEqualTo(String.valueOf(latest().id()));
 
         undo(latest());
         assertThat(get(id).category()).isEqualTo("Other");
+        assertThat(categorize.reapplyRules(true).getHeaders().getFirst("X-Change-Id")).isNull();
     }
 
     @Test
@@ -226,5 +242,99 @@ class ChangeLogServiceTest {
         changeLog.recordImport("again", "batch-x", 1);
         transactionsApi.reset();
         assertThat(changeLog.recent(10)).isEmpty();
+    }
+
+    // --- what the change refers to has gone since -------------------------------------------
+
+    /** A custom category, given to a transaction before the change under test. */
+    private Category hobby() {
+        return categories.create("Hobby", false, false);
+    }
+
+    @Test
+    @DisplayName("a deleted transaction whose category is gone comes back uncategorized, for the review queue to ask about")
+    void undoDeleteAfterItsCategoryWent() {
+        Category hobby = hobby();
+        long id = add("2026-05-01", "YARN SHOP", 25, "Hobby");
+        transactionsApi.delete(id);
+        long entry = latest().id();
+        categoriesApi.delete(hobby.id());
+
+        assertThat(changeLog.undo(entry).orElseThrow()).isEqualTo(new UndoResult(1, 0, 0, 0));
+        assertThat(get(id).category()).isNull();
+        assertThat(get(id).categorySource()).isNull();
+    }
+
+    @Test
+    @DisplayName("an edit's old category isn't put back once it's gone, but the rest of the edit is undone")
+    void undoEditAfterItsCategoryWent() {
+        Category hobby = hobby();
+        long both = add("2026-05-01", "YARN SHOP", 25, "Hobby");
+        long categoryOnly = add("2026-05-02", "WOOL SHOP", 35, "Hobby");
+        transactionsApi.update(both, Map.of("category", "Shopping", "amount", 30.0));
+        long bothEntry = latest().id();
+        transactionsApi.update(categoryOnly, Map.of("category", "Shopping"));
+        long categoryEntry = latest().id();
+        categoriesApi.delete(hobby.id());
+
+        assertThat(changeLog.undo(bothEntry).orElseThrow()).isEqualTo(new UndoResult(1, 0, 0, 0));
+        assertThat(get(both).amount()).isEqualTo(25);
+        assertThat(get(both).category()).isEqualTo("Shopping");
+        assertThat(changeLog.undo(categoryEntry).orElseThrow()).isEqualTo(new UndoResult(0, 1, 0, 0));
+        assertThat(get(categoryOnly).category()).isEqualTo("Shopping");
+    }
+
+    @Test
+    @DisplayName("neither memory nor a setting is put back pointing at a category that's gone")
+    void undoSettingsAfterTheirCategoryWent() {
+        Category hobby = hobby();
+        long id = add("2026-05-01", "YARN SHOP", 25, "Hobby");
+        memory.remember("YARN SHOP", "Hobby", MerchantCategory.SOURCE_USER);
+        transactionsApi.update(id, Map.of("category", "Shopping"));
+        long corrected = latest().id();
+        budgetsApi.set(Map.of("category", "Hobby", "monthly_limit", 80));
+        budgetsApi.delete(budgets.findByCategory("Hobby").orElseThrow().id());
+        long budgetRemoved = latest().id();
+        categoriesApi.delete(hobby.id());
+
+        changeLog.undo(corrected);
+        assertThat(memory.findCatchAll("YARN SHOP")).isEmpty();
+        assertThat(changeLog.undo(budgetRemoved).orElseThrow()).isEqualTo(new UndoResult(0, 1, 0, 0));
+        assertThat(budgets.findByCategory("Hobby")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a deleted transaction whose account is gone comes back in the default account, unless that's another currency")
+    void undoDeleteAfterItsAccountWent() {
+        Account oldBank = accounts.create("Old bank", Account.TYPES.get(0), "USD");
+        Account euros = accounts.create("Euro bank", Account.TYPES.get(0), "EUR");
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-05-01", "IN DOLLARS", 25, "debit", null)), "history-test", oldBank.id());
+        long dollars = jdbc.queryForObject("SELECT MAX(id) FROM transactions", new MapSqlParameterSource(), Long.class);
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-05-01", "IN EUROS", 25, "debit", null)), "history-test", euros.id());
+        long inEuros = jdbc.queryForObject("SELECT MAX(id) FROM transactions", new MapSqlParameterSource(), Long.class);
+        transactionsApi.bulkDelete(Map.of("ids", List.of(dollars, inEuros)));
+        long entry = latest().id();
+        accountsApi.delete(oldBank.id());
+        accountsApi.delete(euros.id());
+
+        assertThat(changeLog.undo(entry).orElseThrow()).isEqualTo(new UndoResult(1, 1, 0, 0));
+        assertThat(get(dollars).accountId()).isEqualTo(Account.DEFAULT_ID);
+        assertThat(transactions.findById(inEuros)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a change is given its own entry's id, even when another request records one right after it")
+    void ownEntryId() {
+        long id = add("2026-05-01", "YARN SHOP", 25, null);
+        // Stands in for the other request: an entry that lands between saving this one and reading its id.
+        jdbc.getJdbcTemplate().execute("""
+                CREATE TEMP TRIGGER another_request AFTER INSERT ON change_log WHEN NEW.summary <> 'Somebody else''s'
+                BEGIN INSERT INTO change_log (action, summary, row_count, payload) VALUES ('edit', 'Somebody else''s', 0, '{"rows":[],"memory":[],"receiptsLost":0}'); END
+                """);
+
+        Object changeId = ((Map<?, ?>) transactionsApi.update(id, Map.of("amount", 30.0)).getBody()).get("changeId");
+
+        assertThat(changeLog.recent(2)).filteredOn(e -> e.id() == (Long) changeId)
+                .singleElement().extracting(Entry::summary).isEqualTo("Edited \"YARN SHOP\"");
     }
 }

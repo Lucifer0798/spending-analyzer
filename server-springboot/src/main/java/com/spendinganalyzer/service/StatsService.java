@@ -18,10 +18,12 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,11 @@ import java.util.TreeSet;
 
 @Service
 public class StatsService {
+
+    /** A record starting within this many days of a month's start covers that month. */
+    static final int START_SLACK_DAYS = 6;
+    /** ...and one ending within this many days of a month's end: statements rarely close on the 31st. */
+    static final int END_SLACK_DAYS = 3;
 
     private final NamedParameterJdbcTemplate jdbc;
     private final AccountRepository accountRepository;
@@ -301,18 +308,51 @@ public class StatsService {
     }
 
     /**
-     * Earliest and latest date of any transaction at all -- income and transfers too -- for judging
-     * how much of a month is on record. {@link #availableRange} is spend only.
+     * Earliest and latest date of any transaction at all -- income and transfers too: how far the
+     * record goes, and so what a day without spending means. {@link #availableRange} is spend only.
      */
     public DateRange recordRange(Long accountId) {
-        String sql = "SELECT MIN(t.date) AS min_date, MAX(t.date) AS max_date FROM transactions t"
-                + (accountId != null ? " WHERE t.account_id = :accountId" : "");
-        return jdbc.query(sql, new MapSqlParameterSource("accountId", accountId), (rs, rowNum) ->
+        return recordRange(accountId, null);
+    }
+
+    private DateRange recordRange(Long accountId, String currency) {
+        String sql = "SELECT MIN(t.date) AS min_date, MAX(t.date) AS max_date FROM transactions t "
+                + "LEFT JOIN accounts a ON a.id = t.account_id WHERE 1 = 1" + filters(accountId, DateRange.ALL, currency);
+        return jdbc.query(sql, params(accountId, DateRange.ALL, currency), (rs, rowNum) ->
                         new DateRange(rs.getString("min_date"), rs.getString("max_date")))
                 .stream().findFirst().orElse(DateRange.ALL);
     }
 
-    /** Earliest and latest transaction dates on record, so the UI can bound its pickers. */
+    /**
+     * The "YYYY-MM" months only partly on record, judged from every transaction (income included):
+     * the one the record ends in, when it ends more than {@link #END_SLACK_DAYS} days before that
+     * month's end, and the one it starts in, when it starts more than {@link #START_SLACK_DAYS} days
+     * in. A month like that can't stand as a whole month -- not the quietest, not compared with
+     * another, not averaged into a forecast.
+     *
+     * @param currency only the accounts in this currency; null for every account
+     */
+    public Set<String> partialMonths(Long accountId, String currency) {
+        DateRange onRecord = recordRange(accountId, currency);
+        Set<String> partial = new HashSet<>();
+        if (onRecord.to() != null) {
+            LocalDate last = LocalDate.parse(onRecord.to());
+            if (last.isBefore(YearMonth.from(last).atEndOfMonth().minusDays(END_SLACK_DAYS))) {
+                partial.add(YearMonth.from(last).toString());
+            }
+        }
+        if (onRecord.from() != null) {
+            LocalDate first = LocalDate.parse(onRecord.from());
+            if (first.getDayOfMonth() > START_SLACK_DAYS + 1) partial.add(YearMonth.from(first).toString());
+        }
+        return partial;
+    }
+
+    /**
+     * Earliest and latest day with <em>spending</em>, which is what budgets and challenge ideas go by:
+     * a month with only a paycheck in it so far isn't the one to measure them over. For what's on
+     * record at all, see {@link #recordRange}.
+     */
     public DateRange availableRange(Long accountId) {
         String sql = "SELECT MIN(t.date) AS min_date, MAX(t.date) AS max_date "
                 + SPEND_FILTER + filters(accountId, DateRange.ALL, null);

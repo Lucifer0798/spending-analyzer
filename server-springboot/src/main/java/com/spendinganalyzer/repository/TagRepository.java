@@ -27,12 +27,16 @@ public class TagRepository {
     /** A tag and how many transactions currently carry it. */
     public record TagUsage(String name, int count) {}
 
-    /** Every tag, alphabetical, for a filter dropdown or autocomplete list. */
+    /**
+     * Every tag, alphabetical, for a filter dropdown or autocomplete list. Counted through the
+     * transactions themselves: a deleted one leaves its tags behind, for an undo to find.
+     */
     public List<TagUsage> findAllWithCounts() {
         return jdbc.getJdbcTemplate().query("""
-                SELECT t.name, COUNT(tt.transaction_id) AS n
+                SELECT t.name, COUNT(x.id) AS n
                 FROM tags t
                 LEFT JOIN transaction_tags tt ON tt.tag_id = t.id
+                LEFT JOIN transactions x ON x.id = tt.transaction_id
                 GROUP BY t.id
                 ORDER BY t.name COLLATE NOCASE
                 """, (rs, rowNum) -> new TagUsage(rs.getString("name"), rs.getInt("n")));
@@ -137,8 +141,8 @@ public class TagRepository {
     public int deleteByName(String name) {
         MapSqlParameterSource params = new MapSqlParameterSource("name", name);
         Integer count = jdbc.queryForObject("""
-                SELECT COUNT(*) FROM transaction_tags
-                WHERE tag_id = (SELECT id FROM tags WHERE name = :name)
+                SELECT COUNT(*) FROM transaction_tags tt JOIN transactions x ON x.id = tt.transaction_id
+                WHERE tt.tag_id = (SELECT id FROM tags WHERE name = :name)
                 """, params, Integer.class);
 
         jdbc.update("""

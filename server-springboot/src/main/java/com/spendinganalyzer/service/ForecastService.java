@@ -8,6 +8,8 @@ import com.spendinganalyzer.dto.Recommendation;
 import org.springframework.stereotype.Service;
 
 import java.text.NumberFormat;
+import java.time.YearMonth;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Currency;
@@ -60,8 +62,15 @@ public class ForecastService {
     private record Stats(double recentAverage, double earlierAverage, double slope, double mean,
                          double projection, int months, String trend, String confidence) {}
 
-    public PredictionsPayload generate(List<CategoryMonthlySeries> series, List<MonthlyTotal> monthlyTotals, String currency) {
+    /**
+     * @param partialMonths months only partly on record, as "YYYY-MM" -- left out while there's a
+     *                      whole one, since four days of December aren't a drop in spending
+     */
+    public PredictionsPayload generate(List<CategoryMonthlySeries> series, List<MonthlyTotal> allMonths,
+                                       Set<String> partialMonths, String currency) {
         NumberFormat money = moneyFormat(currency);
+        List<MonthlyTotal> wholeMonths = allMonths.stream().filter(m -> !partialMonths.contains(m.month())).toList();
+        List<MonthlyTotal> monthlyTotals = wholeMonths.isEmpty() ? allMonths : wholeMonths;
 
         // The shared timeline is every month with any spend at all. A month missing entirely is a
         // gap in what was imported, not a month where nothing was spent, so it isn't counted as
@@ -85,7 +94,7 @@ public class ForecastService {
         predictions.sort(Comparator.comparingDouble(Prediction::predictedNextMonth).reversed());
 
         return new PredictionsPayload(
-                summary(monthlyTotals, predictions, money),
+                summary(monthlyTotals, predictions, money) + leftOut(allMonths, monthlyTotals),
                 predictions,
                 recommendations(statsByCategory, money));
     }
@@ -242,6 +251,14 @@ public class ForecastService {
                     .append(money.format(forecastTotal)).append(".");
         }
         return text.toString();
+    }
+
+    /** Says so when the newest month wasn't counted, since the chart beside the summary still shows it. */
+    private static String leftOut(List<MonthlyTotal> allMonths, List<MonthlyTotal> counted) {
+        String newest = allMonths.stream().map(MonthlyTotal::month).max(Comparator.naturalOrder()).orElse(null);
+        if (newest == null || counted.stream().anyMatch(m -> m.month().equals(newest))) return "";
+        return " " + YearMonth.parse(newest).getMonth().getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                + " isn't counted, as only part of it is on record so far.";
     }
 
     private static NumberFormat moneyFormat(String currencyCode) {

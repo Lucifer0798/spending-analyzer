@@ -117,7 +117,7 @@ public class ChallengeService {
             return new Progress(c, false, null, today.isBefore(start) ? Status.UPCOMING : Status.ACTIVE, 0,
                     daysTotal, 0, 0, null, null, null, null, List.of(), null);
         }
-        String dataThrough = stats.availableRange(c.accountId()).to();
+        String dataThrough = stats.recordRange(c.accountId()).to();
 
         // Through today, or the end once it's over; nothing yet before it starts.
         LocalDate through = today.isBefore(end) ? today : end;

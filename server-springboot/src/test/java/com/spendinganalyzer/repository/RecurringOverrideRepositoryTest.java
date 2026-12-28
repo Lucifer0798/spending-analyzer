@@ -8,6 +8,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest
@@ -36,6 +38,17 @@ class RecurringOverrideRepositoryTest {
 
         assertThat(updated.action()).isEqualTo("exclude");
         assertThat(repository.findAll()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("cancelling something once excluded counts from now; saying the same again doesn't start over")
+    void changingTheActionStartsOver() {
+        repository.restoreAll(List.of(
+                new RecurringOverride(1, "NETFLIX", RecurringOverride.ACTION_EXCLUDE, "2025-01-01 00:00:00"),
+                new RecurringOverride(2, "SPOTIFY", RecurringOverride.ACTION_CANCEL, "2025-01-01 00:00:00")));
+
+        assertThat(repository.upsert("NETFLIX", RecurringOverride.ACTION_CANCEL).createdAt()).isGreaterThan("2025-01-01 00:00:00");
+        assertThat(repository.upsert("SPOTIFY", RecurringOverride.ACTION_CANCEL).createdAt()).isEqualTo("2025-01-01 00:00:00");
     }
 
     @Test

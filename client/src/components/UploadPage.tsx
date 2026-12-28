@@ -204,9 +204,11 @@ export function UploadPage({ accounts, selectedAccountId, onDone, onReviewUncate
   const [importUndone, setImportUndone] = useState<string | null>(null);
   const [undoingImport, setUndoingImport] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
-  const [targetAccountId, setTargetAccountId] = useState<number>(
-    selectedAccountId ?? accounts[0]?.id ?? 1
-  );
+  // What was asked for or picked, which the list may not have: accounts arrive after the page does,
+  // and one can be archived or deleted since. Then it's the first, which is what the menu shows too.
+  const [pickedAccountId, setPickedAccountId] = useState<number | null>(selectedAccountId);
+  const targetAccountId =
+    accounts.length === 0 ? (pickedAccountId ?? 1) : (accounts.find((a) => a.id === pickedAccountId) ?? accounts[0]).id;
   const [columnsNeeded, setColumnsNeeded] = useState<ColumnDetectionResult | null>(null);
   const [freshness, setFreshness] = useState<FreshnessResponse | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -333,7 +335,7 @@ export function UploadPage({ accounts, selectedAccountId, onDone, onReviewUncate
           accounts={freshness.accounts}
           dueAfterDays={freshness.dueAfterDays}
           targetAccountId={targetAccountId}
-          onPick={setTargetAccountId}
+          onPick={setPickedAccountId}
           disabled={busy}
         />
       )}
@@ -343,7 +345,7 @@ export function UploadPage({ accounts, selectedAccountId, onDone, onReviewUncate
           <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Import into</span>
           <select
             value={targetAccountId}
-            onChange={(e) => setTargetAccountId(Number(e.target.value))}
+            onChange={(e) => setPickedAccountId(Number(e.target.value))}
             disabled={busy}
             className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
           >
@@ -444,6 +446,12 @@ export function UploadPage({ accounts, selectedAccountId, onDone, onReviewUncate
             {result.skippedDuplicates > 0 && (
               <li>
                 Skipped as already imported: <strong>{result.skippedDuplicates}</strong>
+              </li>
+            )}
+            {result.unreadable > 0 && (
+              <li>
+                Left out, with no date or amount this app could read: <strong>{result.unreadable}</strong> — fine for
+                headings and balance lines, but worth a look in the file if you expected more transactions.
               </li>
             )}
           </ul>

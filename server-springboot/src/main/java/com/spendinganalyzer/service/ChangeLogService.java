@@ -1,7 +1,10 @@
 package com.spendinganalyzer.service;
 
+import com.spendinganalyzer.model.Account;
 import com.spendinganalyzer.model.MerchantCategory;
 import com.spendinganalyzer.model.Transaction;
+import com.spendinganalyzer.repository.AccountRepository;
+import com.spendinganalyzer.repository.CategoryRepository;
 import com.spendinganalyzer.repository.MerchantCategoryRepository;
 import com.spendinganalyzer.repository.TransactionReceiptRepository;
 import com.spendinganalyzer.repository.TransactionRepository;
@@ -15,12 +18,15 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,8 +46,14 @@ import java.util.stream.IntStream;
  * the change left it; anything changed since is skipped and counted. The same goes for merchant
  * memory: a correction's lesson is unlearned only while memory still holds what the correction
  * taught. A deleted row comes back with its original id (AUTOINCREMENT never reuses one), so its
- * tags -- which outlive the row -- reattach; its receipt and any transfer pairing were deleted with
- * it and don't. Undoing an import removes that upload's rows.
+ * tags -- which outlive the row -- reattach, and so do the refund, transfer and repayment links it was
+ * in ({@link Links}); its receipt was deleted with it and doesn't. Undoing an import removes that
+ * upload's rows.
+ *
+ * <p>Nor does it bring back a reference to something that's gone: a category deleted or renamed since
+ * isn't put back on a row (a deleted row returns uncategorized instead, for the review queue to ask
+ * about), and a row whose account was deleted returns to the default one, where the account's other
+ * transactions went.
  *
  * <p>A settings change is recorded generically: before the action, {@link #watch} reads the rows it
  * may touch (whole rows, or just the columns it can change); after it, {@link #recordSettings} reads
@@ -57,6 +69,8 @@ import java.util.stream.IntStream;
 public class ChangeLogService {
 
     static final int KEEP = 200;
+
+    private static final String CATEGORIES = "categories";
 
     /** One row: as it was, and as the change left it. {@code after} null means the change deleted it. */
     public record RowChange(Transaction before, Transaction after) {}
@@ -102,15 +116,19 @@ public class ChangeLogService {
      * table and column names that ever reach SQL here, so none can come from a request.
      */
     static final Map<String, String> KEYS = Map.of(
-            "categories", "id",
+            CATEGORIES, "id",
             "challenges", "id",
             "transactions", "id",
             "budgets", "id",
             "keyword_rules", "id",
             "merchant_categories", "id",
+            "filter_presets", "id",
             "transfer_pairs", "id",
             "merchant_names", "merchant_key",
             "merchant_suggestion_dismissals", "stem");
+
+    /** The columns, in any of those tables, that hold a category by name. */
+    private static final List<String> CATEGORY_COLUMNS = List.of("category", "debit_prev_category", "credit_prev_category");
 
     /** Columns that move on their own -- categorizing bumps a rule's hits -- so they don't count as "changed since". */
     private static final Set<String> VOLATILE = Set.of("hit_count");
@@ -179,7 +197,8 @@ public class ChangeLogService {
 
     /**
      * @param restored         transactions put back as they were (or re-inserted, for a delete)
-     * @param skipped          rows changed again since, or already gone, and so left as they are
+     * @param skipped          rows left as they are: changed again since, already gone, or belonging to
+     *                         a category or account that is
      * @param removed          transactions an undone import took away
      * @param settingsRestored settings rows -- categories, budgets, rules, memory, names -- put back
      */
@@ -193,11 +212,14 @@ public class ChangeLogService {
     private final TransferPairRepository transferPairs;
     private final RefundPairRepository refundPairs;
     private final SplitRepaymentRepository splitRepayments;
+    private final CategoryRepository categories;
+    private final AccountRepository accounts;
 
     public ChangeLogService(NamedParameterJdbcTemplate jdbc, ObjectMapper json, TransactionRepository transactions,
                             MerchantCategoryRepository memory, TransactionReceiptRepository receipts,
                             TransferPairRepository transferPairs, RefundPairRepository refundPairs,
-                            SplitRepaymentRepository splitRepayments) {
+                            SplitRepaymentRepository splitRepayments, CategoryRepository categories,
+                            AccountRepository accounts) {
         this.jdbc = jdbc;
         this.json = json;
         this.transactions = transactions;
@@ -206,6 +228,8 @@ public class ChangeLogService {
         this.transferPairs = transferPairs;
         this.refundPairs = refundPairs;
         this.splitRepayments = splitRepayments;
+        this.categories = categories;
+        this.accounts = accounts;
     }
 
     // --- recording --------------------------------------------------------------------------
@@ -353,14 +377,16 @@ public class ChangeLogService {
     }
 
     private long save(String action, String summary, int rowCount, Payload payload) {
+        // The key this insert was given, not the newest one in the table: that can belong to another
+        // request by now, and an Undo would take back somebody else's change.
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("INSERT INTO change_log (action, summary, row_count, payload) VALUES (:action, :summary, :rows, :payload)",
                 new MapSqlParameterSource().addValue("action", action).addValue("summary", summary)
-                        .addValue("rows", rowCount).addValue("payload", json.writeValueAsString(payload)));
-        // One writer at a time, and inside the caller's transaction: the newest row is this one.
-        Long id = jdbc.queryForObject("SELECT MAX(id) FROM change_log", new MapSqlParameterSource(), Long.class);
+                        .addValue("rows", rowCount).addValue("payload", json.writeValueAsString(payload)),
+                keys, new String[]{"id"});
         jdbc.update("DELETE FROM change_log WHERE id NOT IN (SELECT id FROM change_log ORDER BY id DESC LIMIT :keep)",
                 new MapSqlParameterSource("keep", KEEP));
-        return id;
+        return keys.getKey().longValue();
     }
 
     // --- reading and undoing ----------------------------------------------------------------
@@ -389,23 +415,49 @@ public class ChangeLogService {
         int restored = 0;
         int skipped = 0;
         int removed = 0;
+        int settingsRestored = 0;
+
+        // Last change first, so a row an action touched twice unwinds in order -- but categories before
+        // everything else, which goes by their names.
+        List<TableChange> tables = new ArrayList<>(payload.tables() == null ? List.of() : payload.tables());
+        Collections.reverse(tables);
+        List<TableChange> categoryChanges = tables.stream().filter(c -> c.table().equals(CATEGORIES)).toList();
+        tables.removeAll(categoryChanges);
+        List<TableChange> renamesUndone = new ArrayList<>();
+        boolean renameStands = false;
+        for (TableChange change : categoryChanges) {
+            // One added is taken away again only while nothing uses it.
+            boolean usedSince = change.before() == null && categories.inUse(name(change.after()));
+            boolean putBack = !usedSince && putBack(change);
+            if (putBack) settingsRestored++;
+            else skipped++;
+            if (isRename(change)) {
+                if (putBack) renamesUndone.add(change);
+                else renameStands = true;
+            }
+        }
+        Set<String> categoryNames = new HashSet<>(categories.findAllNames());
 
         for (RowChange change : payload.rows()) {
             Optional<Transaction> current = transactions.findById(change.before().id());
+            Transaction before = change.before();
+            boolean categoryGone = before.category() != null && !categoryNames.contains(before.category());
+            Transaction back;
             if (change.after() == null) {
                 // A delete: put it back, unless something now has that id (it can't, but don't clobber it).
-                if (current.isPresent()) {
-                    skipped++;
-                } else {
-                    transactions.insertWithId(change.before());
-                    restored++;
-                }
+                back = current.isPresent() ? null
+                        : inAnExistingAccount(categoryGone ? before.withCategory(null, null) : before);
+                if (back != null) transactions.insertWithId(back);
             } else if (current.isPresent() && sameStored(current.get(), change.after())) {
-                transactions.overwrite(change.before());
-                restored++;
+                // The rest of the edit can still be undone; if the category was all of it, nothing can.
+                back = categoryGone ? before.withCategory(change.after().category(), change.after().categorySource()) : before;
+                if (sameStored(back, change.after())) back = null;
+                else transactions.overwrite(back);
             } else {
-                skipped++;
+                back = null;
             }
+            if (back != null) restored++;
+            else skipped++;
         }
 
         for (MemoryChange m : payload.memory()) {
@@ -413,28 +465,21 @@ public class ChangeLogService {
             boolean stillOurs = current.isPresent() && m.afterCategory().equals(current.get().category())
                     && MerchantCategory.SOURCE_USER.equals(current.get().source());
             if (!stillOurs) continue;
-            if (m.beforeCategory() == null) memory.deleteCatchAll(m.merchantKey());
+            if (m.beforeCategory() == null || !categoryNames.contains(m.beforeCategory())) memory.deleteCatchAll(m.merchantKey());
             else memory.setCatchAll(m.merchantKey(), m.beforeCategory(), m.beforeSource());
         }
 
         // Links last: they need both of their transactions back first.
         if (payload.links() != null) restoreLinks(payload.links());
 
-        int settingsRestored = 0;
-        List<TableChange> tables = payload.tables() == null ? List.of() : payload.tables();
-        // Last change first, so a row an action touched twice unwinds in order.
-        for (int i = tables.size() - 1; i >= 0; i--) {
-            TableChange change = tables.get(i);
-            if (!change.key().equals(KEYS.get(change.table()))) {
-                throw new IllegalStateException("Unexpected table or key in a history entry: " + change.table());
-            }
-            if (putBack(change)) {
-                if (change.table().equals("transactions")) restored++;
-                else settingsRestored++;
-            } else {
-                skipped++;
-            }
+        for (TableChange change : tables) {
+            // While a rename stands, what it renamed stays with it.
+            if (renameStands || namesMissingCategory(change, categoryNames) || !putBack(change)) skipped++;
+            else if (change.table().equals("transactions")) restored++;
+            else settingsRestored++;
         }
+        // Whatever has been filed under the new name since is about the same category, so it follows.
+        for (TableChange rename : renamesUndone) categories.renameReferences(name(rename.after()), name(rename.before()));
 
         if (payload.importBatchId() != null) {
             List<Long> ids = transactions.idsInBatch(payload.importBatchId());
@@ -449,8 +494,36 @@ public class ChangeLogService {
         return Optional.of(new UndoResult(restored, skipped, removed, settingsRestored));
     }
 
+    private static String name(Map<String, Object> category) {
+        return (String) category.get("name");
+    }
+
+    private static boolean isRename(TableChange c) {
+        return c.before() != null && c.after() != null && !Objects.equals(name(c.before()), name(c.after()));
+    }
+
+    /** Whether putting this row back would point it at a category that's been deleted or renamed since. */
+    private static boolean namesMissingCategory(TableChange c, Set<String> categoryNames) {
+        return c.before() != null && CATEGORY_COLUMNS.stream().map(c.before()::get)
+                .anyMatch(category -> category != null && !categoryNames.contains(category));
+    }
+
+    /**
+     * The row in an account that exists: its own or, if that was deleted since, the default one -- where
+     * deleting an account moves its transactions. Null when that's in another currency.
+     */
+    private Transaction inAnExistingAccount(Transaction t) {
+        if (accounts.existsById(t.accountId())) return t;
+        return accounts.findById(Account.DEFAULT_ID)
+                .filter(a -> a.currency().equals(t.accountCurrency()))
+                .map(t::withAccount).orElse(null);
+    }
+
     /** Puts one settings row back as it was, if it's still as the change left it. False when it isn't. */
     private boolean putBack(TableChange c) {
+        if (!c.key().equals(KEYS.get(c.table()))) {
+            throw new IllegalStateException("Unexpected table or key in a history entry: " + c.table());
+        }
         Map<String, Object> reference = c.after() != null ? c.after() : c.before();
         Object keyValue = reference.get(c.key());
         List<Map<String, Object>> found = jdbc.queryForList(

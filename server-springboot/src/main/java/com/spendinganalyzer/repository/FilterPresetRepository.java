@@ -90,6 +90,12 @@ public class FilterPresetRepository {
                 new MapSqlParameterSource("accountId", accountId));
     }
 
+    /** The same for a deleted tag: a preset filtering by it would only ever show an empty list. */
+    public void clearTagReference(String tag) {
+        jdbc.update("UPDATE filter_presets SET tag = NULL WHERE tag = :tag COLLATE NOCASE",
+                new MapSqlParameterSource("tag", tag));
+    }
+
     /** Replaces every preset with exactly what a backup holds, ids included — a restore, not a merge. */
     public void restoreAll(List<FilterPreset> presetsToRestore) {
         jdbc.getJdbcTemplate().execute("DELETE FROM filter_presets");

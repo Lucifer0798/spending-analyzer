@@ -4,6 +4,7 @@ import com.spendinganalyzer.model.Category;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +13,23 @@ import java.util.Optional;
 
 @Repository
 public class CategoryRepository {
+
+    /** A column that holds a category by name. */
+    private record Reference(String table, String column) {}
+
+    /**
+     * All of them. Nothing in the schema ties these to the category, so a rename, a delete and an undo
+     * each have to reach every one -- a table that starts naming categories belongs in this list.
+     */
+    private static final List<Reference> REFERENCES = List.of(
+            new Reference("transactions", "category"),
+            new Reference("merchant_categories", "category"),
+            new Reference("budgets", "category"),
+            new Reference("keyword_rules", "category"),
+            new Reference("challenges", "category"),
+            new Reference("filter_presets", "category"),
+            new Reference("transfer_pairs", "debit_prev_category"),
+            new Reference("transfer_pairs", "credit_prev_category"));
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -61,6 +79,7 @@ public class CategoryRepository {
     }
 
     public Category create(String name, boolean isIncome, boolean isTransfer) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
                 INSERT INTO categories (name, is_builtin, is_income, is_transfer, sort_order)
                 VALUES (:name, 0, :isIncome, :isTransfer,
@@ -69,33 +88,36 @@ public class CategoryRepository {
                 new MapSqlParameterSource()
                         .addValue("name", name)
                         .addValue("isIncome", isIncome ? 1 : 0)
-                        .addValue("isTransfer", isTransfer ? 1 : 0));
-        Long id = jdbc.getJdbcTemplate().queryForObject("SELECT last_insert_rowid()", Long.class);
-        return findById(id != null ? id : 0).orElseThrow();
+                        .addValue("isTransfer", isTransfer ? 1 : 0), keys, new String[]{"id"});
+        return findById(keys.getKey().longValue()).orElseThrow();
     }
 
     /**
-     * Renames a category and cascades the new name everywhere it is stored. Five other tables
-     * reference a category by name rather than by id, so the rename has to reach all of them
-     * inside one transaction or they fall out of sync: transactions would keep the old label,
-     * merchant memory and keyword rules would re-apply a category that no longer exists on the
-     * next import, and the budget would silently stop matching any spend.
+     * Renames a category and cascades the new name everywhere it is stored ({@link #REFERENCES}), in
+     * one transaction, or they'd fall out of sync: transactions would keep the old label, merchant
+     * memory and keyword rules would re-apply a category that no longer exists on the next import,
+     * and the budget would silently stop matching any spend.
      */
     @Transactional
     public void rename(long id, String oldName, String newName) {
-        MapSqlParameterSource names = new MapSqlParameterSource()
-                .addValue("newName", newName)
-                .addValue("oldName", oldName);
-
         jdbc.update("UPDATE categories SET name = :newName WHERE id = :id",
                 new MapSqlParameterSource().addValue("newName", newName).addValue("id", id));
-        jdbc.update("UPDATE transactions SET category = :newName WHERE category = :oldName", names);
-        jdbc.update("UPDATE merchant_categories SET category = :newName WHERE category = :oldName", names);
-        jdbc.update("UPDATE budgets SET category = :newName WHERE category = :oldName", names);
-        jdbc.update("UPDATE keyword_rules SET category = :newName WHERE category = :oldName", names);
-        jdbc.update("UPDATE challenges SET category = :newName WHERE category = :oldName", names);
-        jdbc.update("UPDATE transfer_pairs SET debit_prev_category = :newName WHERE debit_prev_category = :oldName", names);
-        jdbc.update("UPDATE transfer_pairs SET credit_prev_category = :newName WHERE credit_prev_category = :oldName", names);
+        renameReferences(oldName, newName);
+    }
+
+    /** Points everything that names one category at another. */
+    public void renameReferences(String oldName, String newName) {
+        MapSqlParameterSource names = new MapSqlParameterSource().addValue("newName", newName).addValue("oldName", oldName);
+        for (Reference r : REFERENCES) {
+            jdbc.update("UPDATE " + r.table() + " SET " + r.column() + " = :newName WHERE " + r.column() + " = :oldName", names);
+        }
+    }
+
+    /** Whether anything at all names this category. */
+    public boolean inUse(String name) {
+        return REFERENCES.stream().anyMatch(r -> Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM " + r.table() + " WHERE " + r.column() + " = :name)",
+                new MapSqlParameterSource("name", name), Boolean.class)));
     }
 
     public boolean updateFlags(long id, Boolean isIncome, Boolean isTransfer) {
@@ -133,27 +155,20 @@ public class CategoryRepository {
 
     /**
      * Deletes a category and moves any transactions using it to {@code reassignTo}, so nothing
-     * is left pointing at a category that no longer exists. Merchant memory, keyword rules and the
-     * categories a transfer pairing would restore on undo move with them — left behind, they would
-     * re-apply the deleted category on the next import (or on an undo).
+     * is left pointing at a category that no longer exists. Everything else that names it --
+     * merchant memory, keyword rules, saved filters, the categories a transfer pairing would restore
+     * on undo -- moves with them: left behind, it would re-apply the deleted category on the next
+     * import (or on an undo), or filter by one with nothing in it.
      *
      * <p>The budget is dropped rather than moved: folding one category's target into another's
-     * would quietly change a number the user set deliberately.
+     * would quietly change a number the user set deliberately. A challenge goes the same way: one
+     * about a category that's gone has nothing left to measure.
      */
     @Transactional
     public void deleteAndReassign(long id, String name, String reassignTo) {
-        MapSqlParameterSource reassign = new MapSqlParameterSource()
-                .addValue("reassignTo", reassignTo)
-                .addValue("name", name);
-
-        jdbc.update("UPDATE transactions SET category = :reassignTo WHERE category = :name", reassign);
-        jdbc.update("UPDATE merchant_categories SET category = :reassignTo WHERE category = :name", reassign);
-        jdbc.update("UPDATE keyword_rules SET category = :reassignTo WHERE category = :name", reassign);
-        jdbc.update("UPDATE transfer_pairs SET debit_prev_category = :reassignTo WHERE debit_prev_category = :name", reassign);
-        jdbc.update("UPDATE transfer_pairs SET credit_prev_category = :reassignTo WHERE credit_prev_category = :name", reassign);
         jdbc.update("DELETE FROM budgets WHERE category = :name", new MapSqlParameterSource("name", name));
-        // Like a budget: a challenge about a category that's gone has nothing left to measure.
         jdbc.update("DELETE FROM challenges WHERE category = :name", new MapSqlParameterSource("name", name));
+        renameReferences(name, reassignTo);
         jdbc.update("DELETE FROM categories WHERE id = :id", new MapSqlParameterSource("id", id));
     }
 

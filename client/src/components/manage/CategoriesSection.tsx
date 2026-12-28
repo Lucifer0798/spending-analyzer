@@ -1,7 +1,37 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createCategory, deleteCategory, updateCategory } from "../../api";
 import type { CategoryDetail } from "../../types";
 import type { Run } from "./types";
+
+/**
+ * The browser's color picker, reporting the color it's closed on. React's onChange is the native
+ * "input" event, which comes for every shade the pointer crosses on the way there -- and each was
+ * saved, with its own entry in History.
+ */
+function ColorInput({ value, onPick }: { value: string; onPick: (color: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const picked = () => onPick(el.value);
+    el.addEventListener("change", picked);
+    return () => el.removeEventListener("change", picked);
+  });
+  return (
+    <input
+      ref={input}
+      type="color"
+      defaultValue={value}
+      title="Set this category's color"
+      className="ml-1 h-6 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0 align-middle dark:border-slate-700 dark:bg-slate-900"
+    />
+  );
+}
+
+/** Where a deleted category's transactions go: the built-in of its own kind, so totals don't change. */
+function fallbackFor(c: CategoryDetail) {
+  return c.is_transfer ? "Transfer" : c.is_income ? "Income" : "Other";
+}
 
 export function CategoriesSection({ categories, run }: { categories: CategoryDetail[]; run: Run }) {
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -54,12 +84,10 @@ export function CategoriesSection({ categories, run }: { categories: CategoryDet
                   <div className="text-xs text-slate-500">{c.transactionCount} transactions</div>
                 </td>
                 <td className="px-4 py-2 text-right">
-                  <input
-                    type="color"
+                  <ColorInput
+                    key={c.color ?? "none"}
                     value={c.color ?? "#94a3b8"}
-                    title="Set this category's color"
-                    onChange={(e) => run(() => updateCategory(c.id, { color: e.target.value }))}
-                    className="ml-1 h-6 w-6 cursor-pointer rounded border border-slate-300 bg-white p-0 align-middle dark:border-slate-700 dark:bg-slate-900"
+                    onPick={(color) => run(() => updateCategory(c.id, { color }))}
                   />
                   {c.color && (
                     <button
@@ -102,7 +130,7 @@ export function CategoriesSection({ categories, run }: { categories: CategoryDet
                       <button
                         onClick={() => {
                           const msg = c.transactionCount > 0
-                            ? `Delete "${c.name}"? Its ${c.transactionCount} transactions will move to "Other".`
+                            ? `Delete "${c.name}"? Its ${c.transactionCount} transaction${c.transactionCount === 1 ? "" : "s"} will move to "${fallbackFor(c)}".`
                             : `Delete "${c.name}"?`;
                           if (confirm(msg)) {
                             run(() => deleteCategory(c.id), `Deleted "${c.name}".`);

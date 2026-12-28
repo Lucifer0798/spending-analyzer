@@ -1,11 +1,15 @@
 package com.spendinganalyzer.controller;
 
+import com.spendinganalyzer.dto.ErrorResponse;
 import com.spendinganalyzer.model.Account;
 import com.spendinganalyzer.model.AccountBalance;
 import com.spendinganalyzer.model.FilterPreset;
+import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.repository.AccountBalanceRepository;
 import com.spendinganalyzer.repository.AccountRepository;
+import com.spendinganalyzer.repository.ChallengeRepository;
 import com.spendinganalyzer.repository.FilterPresetRepository;
+import com.spendinganalyzer.repository.TransactionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +19,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +29,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Transactional
 class AccountControllerTest {
 
+    @Autowired
+    private TransactionRepository transactions;
+
+    @Autowired
+    private ChallengeRepository challenges;
     @Autowired
     private AccountController controller;
 
@@ -50,6 +60,16 @@ class AccountControllerTest {
         ResponseEntity<?> response = controller.create(body("name", "Checking"));
 
         assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(((Account) response.getBody()).currency()).isEqualTo("USD");
+    }
+
+    @Test
+    @DisplayName("a type or currency sent as null means the same as leaving it out")
+    void nullMeansTheDefault() {
+        ResponseEntity<?> response = controller.create(body("name", "Checking", "type", null, "currency", null));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        assertThat(((Account) response.getBody()).type()).isEqualTo("checking");
         assertThat(((Account) response.getBody()).currency()).isEqualTo("USD");
     }
 
@@ -210,5 +230,34 @@ class AccountControllerTest {
 
         FilterPreset reloaded = filterPresets.findById(saved.id()).orElseThrow();
         assertThat(reloaded.accountId()).isNull();
+    }
+
+    @Test
+    @DisplayName("an account with transactions in another currency isn't folded into the default one")
+    void refusesToMixCurrencies() {
+        Account euros = accounts.create("Euro bank", "checking", "EUR");
+        transactions.insertBatch(List.of(new ParsedTransaction("2026-06-01", "HOTEL", 400, "debit", null)), "account-test", euros.id());
+
+        ResponseEntity<?> refused = controller.delete(euros.id());
+
+        assertThat(refused.getStatusCode().value()).isEqualTo(400);
+        assertThat(((ErrorResponse) refused.getBody()).error()).contains("in EUR").contains("Archive the account instead");
+        assertThat(accounts.transactionCount(euros.id())).isEqualTo(1);
+
+        // Nothing in it, nothing to mix.
+        transactions.deleteBulk(transactions.idsInBatch("account-test"));
+        assertThat(controller.delete(euros.id()).getStatusCode().value()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("deleting an account deletes the challenges about it, and no others")
+    void deletingAccountDeletesItsChallenges() {
+        Account created = accounts.create("Old Checking", "checking", "USD");
+        challenges.create("Old checking", null, 400, "2026-06-01", "2026-06-30", created.id());
+        challenges.create("Everywhere", null, 400, "2026-06-01", "2026-06-30", null);
+
+        controller.delete(created.id());
+
+        assertThat(challenges.findAll()).extracting("name").containsExactly("Everywhere");
     }
 }

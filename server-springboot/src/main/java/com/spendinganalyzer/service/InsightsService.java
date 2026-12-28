@@ -58,7 +58,8 @@ public class InsightsService {
             payload = new PredictionsPayload("Not enough categorized spending data yet.", List.of(), List.of());
         } else {
             String currency = statsService.resolveCurrency(accountId);
-            payload = forecastService.generate(series, monthlyTotals, currency);
+            payload = forecastService.generate(
+                    series, monthlyTotals, statsService.partialMonths(accountId, null), currency);
         }
 
         String generatedAt = Instant.now().toString();

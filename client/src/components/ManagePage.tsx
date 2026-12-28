@@ -84,6 +84,12 @@ export function ManagePage({ onAccountsChanged }: Props) {
     reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to load."));
   }, []);
 
+  /** Shows what's there now, after a change that didn't go through `run`. */
+  const refresh = () => {
+    reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to reload."));
+    onAccountsChanged();
+  };
+
   /** Runs an action, then refreshes and reports the outcome in one place. */
   const run: Run = async (action, successMessage) => {
     setError(null);
@@ -130,7 +136,6 @@ export function ManagePage({ onAccountsChanged }: Props) {
         </div>
       )}
 
-
       <AccountsSection accounts={accounts} types={types} currencies={currencies} run={run} />
 
       <CategoriesSection categories={categories} run={run} />
@@ -148,18 +153,30 @@ export function ManagePage({ onAccountsChanged }: Props) {
       {/* Fetches its own list; `categories` is a fresh array after every reload, so it follows the page. */}
       <MerchantNamesSection run={run} refreshKey={categories} />
 
-      <KeywordRulesSection categories={categories.map((c) => c.name)} offerUndo={banner.offerUndo} />
+      {/* These fetch their own lists too, and say when they changed something the page shows. */}
+      <KeywordRulesSection
+        categories={categories.map((c) => c.name)}
+        offerUndo={banner.offerUndo}
+        refreshKey={categories}
+        onChanged={refresh}
+      />
 
-      <TransfersSection />
-      <RefundsSection />
-      <RepaymentsSection />
+      <TransfersSection refreshKey={categories} onChanged={refresh} />
+      <RefundsSection refreshKey={categories} onChanged={refresh} />
+      <RepaymentsSection refreshKey={categories} onChanged={refresh} />
 
       <RecurringOverridesSection recurringOverrides={recurringOverrides} run={run} />
 
       <TagsSection tags={tags} run={run} />
 
       {/* `categories` is a fresh array after every reload, so History re-fetches whenever the page does. */}
-      <HistorySection run={run} banner={banner} refreshKey={categories} />
+      <HistorySection
+        run={run}
+        banner={banner}
+        refreshKey={categories}
+        // Undone from the list, so the toast has nothing left to offer for it.
+        onUndone={(id) => setLastChange((last) => (last?.id === id ? null : last))}
+      />
 
       {lastChange && (
         // Fixed to the bottom of the screen: the change may have been made far below the banner.
@@ -168,10 +185,7 @@ export function ManagePage({ onAccountsChanged }: Props) {
             key={lastChange.id}
             text={lastChange.text}
             changeId={lastChange.id}
-            onUndone={() => {
-              reload().catch((e) => setError(e instanceof Error ? e.message : "Failed to reload."));
-              onAccountsChanged();
-            }}
+            onUndone={refresh}
             onDismiss={() => setLastChange(null)}
           />
         </div>

@@ -3,6 +3,12 @@ import { backupUrl, importBackup } from "../../api";
 import { ExportLink } from "../ExportLink";
 import type { Banner } from "./types";
 
+/** What a backup holds, said the same way where it's made and where it replaces what's here. */
+const CONTENTS =
+  "accounts, transactions, categories, budgets, merchant memory and names, keyword rules, recurring flags, " +
+  "savings goals, challenges, tags, net worth balances, saved filter presets, matched transfers and refunds, " +
+  "repayments, and receipts";
+
 export function BackupSection({
   reload,
   onAccountsChanged,
@@ -25,7 +31,7 @@ export function BackupSection({
 
     if (
       !confirm(
-        "This deletes everything currently in this instance — accounts, transactions, categories, budgets, merchant memory, recurring flags, savings goals, tags, net worth balances, saved filter presets, and receipts — and replaces it with the backup file. This cannot be undone. Continue?"
+        `This deletes everything currently in this instance — ${CONTENTS} — and replaces it with the backup file. This cannot be undone. Continue?`
       )
     ) {
       return;
@@ -42,10 +48,12 @@ export function BackupSection({
       banner.setNotice(
         `Restored ${summary.accounts} accounts, ${summary.transactions} transactions, ` +
           `${summary.categories} categories, ${summary.budgets} budgets, ` +
-          `${summary.merchantCategories} merchant rules, ${summary.recurringOverrides} recurring flags, ` +
-          `${summary.goals} savings goals, ${summary.tags} tags, ${summary.accountBalances} balance entries, ` +
-          `${summary.filterPresets} filter presets, ${summary.transactionReceipts} receipts, ` +
-          `${summary.keywordRules} keyword rules, ${summary.transferPairs} transfer pairs.`
+          `${summary.merchantCategories} merchant rules, ${summary.merchantNames} merchant names, ` +
+          `${summary.keywordRules} keyword rules, ${summary.recurringOverrides} recurring flags, ` +
+          `${summary.goals} savings goals, ${summary.challenges} challenges, ${summary.tags} tags, ` +
+          `${summary.accountBalances} balance entries, ${summary.filterPresets} filter presets, ` +
+          `${summary.transactionReceipts} receipts, ${summary.transferPairs} transfer pairs, ` +
+          `${summary.refundPairs} refund pairs, ${summary.splitRepayments} repayments.`
       );
     } catch (err) {
       banner.setError(err instanceof Error ? err.message : "Import failed.");
@@ -58,10 +66,9 @@ export function BackupSection({
     <section className="mt-10 mb-10">
       <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Backup</h2>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-        Everything below, as one JSON file — accounts, transactions, categories, budgets,
-        merchant memory, recurring flags, savings goals, tags, net worth balances, saved
-        filter presets, and receipts — for keeping a backup or moving to a new instance.
-        Forecasts aren't included; regenerating one is one click.
+        Everything in this instance, as one JSON file — {CONTENTS} — for keeping a backup or
+        moving to a new instance. Forecasts and the history of changes aren't included;
+        regenerating a forecast is one click.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">

@@ -184,7 +184,6 @@ public class CsvExportService {
         });
     }
 
-    /** Spend per month, matching the dashboard's trend line. */
     /**
      * Net worth over time, one row per point on the Net Worth page's chart -- each account's
      * last-known balance carried forward, archived accounts left out (see NetWorthService). One
@@ -210,6 +209,7 @@ public class CsvExportService {
         });
     }
 
+    /** Spend per month, matching the dashboard's trend line. */
     public byte[] monthlyTotals(List<MonthlyTotal> totals, String currency) {
         return toCsv(new String[]{"month", "total", "currency"}, printer -> {
             for (MonthlyTotal m : totals) {

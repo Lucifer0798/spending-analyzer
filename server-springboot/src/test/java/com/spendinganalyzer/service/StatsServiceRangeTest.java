@@ -1,5 +1,6 @@
 package com.spendinganalyzer.service;
 
+import com.spendinganalyzer.controller.InsightsController;
 import com.spendinganalyzer.dto.DateRange;
 import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.repository.TransactionRepository;
@@ -29,6 +30,9 @@ class StatsServiceRangeTest {
 
     @Autowired
     private StatsService statsService;
+
+    @Autowired
+    private InsightsController controller;
 
     @Autowired
     private TransactionRepository transactions;
@@ -122,13 +126,13 @@ class StatsServiceRangeTest {
     }
 
     @Test
-    @DisplayName("available bounds span the earliest and latest transaction")
+    @DisplayName("the picker's bounds span every transaction, a paycheck after the last purchase included")
     void reportsAvailableBounds() {
-        DateRange bounds = statsService.availableRange(null);
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-01-02", "PAYROLL", 3000, "credit", "Income"),
+                new ParsedTransaction("2026-04-30", "PAYROLL", 3000, "credit", "Income")), "range-test-batch", 1L);
 
-        assertThat(bounds.from()).isNotNull();
-        assertThat(bounds.to()).isNotNull();
-        assertThat(bounds.from()).isLessThanOrEqualTo("2026-01-15");
-        assertThat(bounds.to()).isGreaterThanOrEqualTo("2026-04-15");
+        assertThat(controller.dateBounds(1L)).containsEntry("earliest", "2026-01-02").containsEntry("latest", "2026-04-30");
+        assertThat(statsService.availableRange(1L)).isEqualTo(new DateRange("2026-01-15", "2026-04-15"));   // spending only
     }
 }

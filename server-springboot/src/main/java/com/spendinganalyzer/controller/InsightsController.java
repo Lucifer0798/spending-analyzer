@@ -178,7 +178,9 @@ public class InsightsController {
 
     /**
      * Spend per day for the Dashboard's calendar. Not applicable across mixed currencies -- a
-     * day's total would add unlike amounts -- the same refusal as every other total.
+     * day's total would add unlike amounts -- the same refusal as every other total. {@code
+     * recordFrom} and {@code recordTo} are the ends of the record itself, whatever the range, so a day
+     * without spend can be told from one that isn't imported yet.
      */
     @GetMapping("/daily-spend")
     public Map<String, Object> dailySpend(
@@ -190,10 +192,14 @@ public class InsightsController {
         if (currency == null) {
             return Map.of("applicable", false, "days", List.of());
         }
-        return Map.of(
-                "applicable", true,
-                "currency", currency,
-                "days", statsService.computeDailyTotals(accountId, DateRange.of(from, to), null));
+        DateRange onRecord = statsService.recordRange(accountId);
+        Map<String, Object> body = new HashMap<>();
+        body.put("applicable", true);
+        body.put("currency", currency);
+        body.put("days", statsService.computeDailyTotals(accountId, DateRange.of(from, to), null));
+        body.put("recordFrom", onRecord.from());
+        body.put("recordTo", onRecord.to());
+        return body;
     }
 
     /**
@@ -238,10 +244,10 @@ public class InsightsController {
     /** Earliest and latest dates on record, so the UI can bound its date pickers. */
     @GetMapping("/date-bounds")
     public Map<String, Object> dateBounds(@RequestParam(required = false) Long accountId) {
-        DateRange available = statsService.availableRange(accountId);
+        DateRange onRecord = statsService.recordRange(accountId);
         Map<String, Object> body = new HashMap<>();
-        body.put("earliest", available.from());
-        body.put("latest", available.to());
+        body.put("earliest", onRecord.from());
+        body.put("latest", onRecord.to());
         return body;
     }
 

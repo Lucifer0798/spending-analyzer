@@ -32,8 +32,14 @@ function paceMessage(goal: GoalProgress): { text: string; tone: "positive" | "wa
     return { text: "Recent withdrawals outpace contributions — no projection at this pace.", tone: "warning" };
   }
 
-  const paceText = `${currency(goal.monthlyPace, 0, goal.currency)}/month`;
-  if (!goal.projectedCompletionDate) return null;
+  const paceText =
+    goal.monthlyPace < 1
+      ? `less than ${currency(1, 0, goal.currency)}/month`
+      : `${currency(goal.monthlyPace, 0, goal.currency)}/month`;
+  // The server leaves out a date over a century away.
+  if (!goal.projectedCompletionDate) {
+    return { text: `At ${paceText}, this would take more than a hundred years.`, tone: "warning" };
+  }
   const projected = dayMonthYear(goal.projectedCompletionDate);
 
   if (goal.targetDate) {
@@ -49,17 +55,22 @@ function paceMessage(goal: GoalProgress): { text: string; tone: "positive" | "wa
 function ContributionHistory({
   goalId,
   currencyCode,
+  refreshKey,
   onChanged,
+  onError,
 }: {
   goalId: number;
   currencyCode: string;
+  /** Changes whenever the goals were reloaded, so an entry just logged shows here as well. */
+  refreshKey: unknown;
   onChanged: () => void;
+  onError: (message: string) => void;
 }) {
   const [history, setHistory] = useState<GoalContribution[] | null>(null);
 
   useEffect(() => {
     fetchGoalContributions(goalId).then(setHistory).catch(() => setHistory([]));
-  }, [goalId]);
+  }, [goalId, refreshKey]);
 
   if (!history) {
     return <p className="mt-2 text-xs text-slate-500">Loading…</p>;
@@ -83,10 +94,12 @@ function ContributionHistory({
             </span>
             <button
               onClick={() =>
-                deleteGoalContribution(goalId, c.id).then(() => {
-                  setHistory((h) => h?.filter((x) => x.id !== c.id) ?? null);
-                  onChanged();
-                })
+                deleteGoalContribution(goalId, c.id)
+                  .then(() => {
+                    setHistory((h) => h?.filter((x) => x.id !== c.id) ?? null);
+                    onChanged();
+                  })
+                  .catch((e) => onError(e instanceof Error ? e.message : "Couldn't remove that entry."))
               }
               className="text-slate-400 hover:text-red-600"
               title="Remove this entry"
@@ -143,23 +156,25 @@ function GoalCard({ goal, onChanged }: { goal: GoalProgress; onChanged: () => vo
       alert("Target amount must be greater than zero.");
       return;
     }
-    const targetDate = prompt(
-      "Target date (YYYY-MM-DD), or leave as-is:",
-      goal.targetDate ?? ""
-    );
+    const targetDate = prompt("Target date (YYYY-MM-DD), or empty for no deadline:", goal.targetDate ?? "");
     if (targetDate === null) return;
 
+    setError(null);
     updateGoal(goal.id, {
       name: name.trim() || goal.name,
       target_amount: parsed,
-      ...(targetDate.trim() ? { target_date: targetDate.trim() } : {}),
-    }).then(onChanged);
+      target_date: targetDate.trim() || null,
+    })
+      .then(onChanged)
+      .catch((e) => setError(e instanceof Error ? e.message : "Couldn't save the goal."));
   };
 
   const handleDelete = () => {
-    if (confirm(`Delete "${goal.name}"? This also removes everything logged toward it.`)) {
-      deleteGoal(goal.id).then(onChanged);
-    }
+    if (!confirm(`Delete "${goal.name}"? This also removes everything logged toward it.`)) return;
+    setError(null);
+    deleteGoal(goal.id)
+      .then(onChanged)
+      .catch((e) => setError(e instanceof Error ? e.message : "Couldn't delete the goal."));
   };
 
   return (
@@ -169,8 +184,7 @@ function GoalCard({ goal, onChanged }: { goal: GoalProgress; onChanged: () => vo
           <h3 className="font-medium text-slate-800 dark:text-slate-200">{goal.name}</h3>
           {goal.targetDate && (
             <p className="text-xs text-slate-500">
-              {goal.achieved ? "Reached before " : "Target: "}
-              {dayMonthYear(goal.targetDate)}
+              Target: {dayMonthYear(goal.targetDate)}
             </p>
           )}
         </div>
@@ -233,9 +247,10 @@ function GoalCard({ goal, onChanged }: { goal: GoalProgress; onChanged: () => vo
         )}
       </div>
 
+      {error && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+
       {showContributeForm && (
         <div className="mt-3 rounded-md border border-dashed border-slate-300 p-3 dark:border-slate-700">
-          {error && <p className="mb-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="number"
@@ -269,7 +284,15 @@ function GoalCard({ goal, onChanged }: { goal: GoalProgress; onChanged: () => vo
         </div>
       )}
 
-      {showHistory && <ContributionHistory goalId={goal.id} currencyCode={goal.currency} onChanged={onChanged} />}
+      {showHistory && (
+        <ContributionHistory
+          goalId={goal.id}
+          currencyCode={goal.currency}
+          refreshKey={goal}
+          onChanged={onChanged}
+          onError={setError}
+        />
+      )}
     </div>
   );
 }
@@ -307,6 +330,7 @@ function SplitContributionForm({
   const [date, setDate] = useState(todayIso());
   const [note, setNote] = useState(prefill?.note ?? "");
   const [total, setTotal] = useState("");
+  // An entry for each goal that's ticked, empty while its amount is still to be typed.
   const [values, setValues] = useState<Record<number, string>>(prefill?.values ?? {});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -318,7 +342,7 @@ function SplitContributionForm({
     if (scrollOnMount) containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [scrollOnMount]);
 
-  const checkedGoals = goals.filter((g) => (values[g.id] ?? "").trim() !== "");
+  const checkedGoals = goals.filter((g) => values[g.id] !== undefined);
   const splitCurrency = checkedGoals[0]?.currency;
   const currencyMismatch =
     mode === "percent" && checkedGoals.some((g) => g.currency !== splitCurrency);
@@ -420,7 +444,7 @@ function SplitContributionForm({
 
           <div className="mt-3 space-y-1.5">
             {goals.map((g) => {
-              const checked = (values[g.id] ?? "").trim() !== "";
+              const checked = values[g.id] !== undefined;
               const raw = Number(values[g.id]);
               const computed =
                 mode === "percent" && Number.isFinite(raw) && Number.isFinite(totalParsed)
@@ -431,9 +455,16 @@ function SplitContributionForm({
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={(e) =>
-                      setValues((v) => ({ ...v, [g.id]: e.target.checked ? "0" : "" }))
-                    }
+                    aria-label={`Put some toward ${g.name}`}
+                    onChange={(e) => {
+                      const ticked = e.target.checked;
+                      setValues((v) => {
+                        const next = { ...v };
+                        if (ticked) next[g.id] = "";
+                        else delete next[g.id];
+                        return next;
+                      });
+                    }}
                   />
                   <span className="w-40 truncate text-slate-700 dark:text-slate-300">{g.name}</span>
                   <input

@@ -15,6 +15,10 @@ interface Props {
   categories: string[];
   /** Offers Undo for a History entry, in the page's toast (a plain notice when `id` is null). */
   offerUndo: (id: number | null, text: string) => void;
+  /** Changes whenever the page's data was reloaded, so this list is too. */
+  refreshKey: unknown;
+  /** Called after a change here, which can recategorize transactions the page counts. */
+  onChanged: () => void;
 }
 
 /** The same normalisation the server applies, so the preview can tell it matches what's typed. */
@@ -27,7 +31,7 @@ function normalise(keyword: string) {
  * before the built-in rules. A new rule is applied straight away to whatever is still
  * uncategorized; categories already set are never changed by it.
  */
-export function KeywordRulesSection({ categories, offerUndo }: Props) {
+export function KeywordRulesSection({ categories, offerUndo, refreshKey, onChanged }: Props) {
   const [rules, setRules] = useState<KeywordRule[]>([]);
   const [keyword, setKeyword] = useState("");
   const [category, setCategory] = useState("");
@@ -39,10 +43,10 @@ export function KeywordRulesSection({ categories, offerUndo }: Props) {
   const [reapplyPreview, setReapplyPreview] = useState<ReapplyRulesResult | null>(null);
   const [reapplying, setReapplying] = useState(false);
 
-  const load = () => {
+  // Follows the page's reloads: a renamed category, an undo or a restore changes the rules as well.
+  useEffect(() => {
     fetchKeywordRules().then(setRules).catch(() => setRules([]));
-  };
-  useEffect(load, []);
+  }, [refreshKey]);
 
   const typed = normalise(keyword);
   // Debounced: one preview request once typing pauses, not one per keystroke. A stale preview is
@@ -76,7 +80,7 @@ export function KeywordRulesSection({ categories, offerUndo }: Props) {
       }
       setKeyword("");
       setCategory("");
-      load();
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to add the rule.");
     } finally {
@@ -93,7 +97,7 @@ export function KeywordRulesSection({ categories, offerUndo }: Props) {
         changeIdOf(result),
         `Removed "${rule.keyword}". Transactions it already categorized keep their category until you re-apply rules below.`
       );
-      load();
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to remove the rule.");
     }
@@ -120,11 +124,13 @@ export function KeywordRulesSection({ categories, offerUndo }: Props) {
     try {
       const r = await reapplyRules(false);
       setReapplyPreview(null);
-      setNotice(
+      offerUndo(
+        changeIdOf(r),
         `Re-applied rules: ${r.changed} recategorized` +
           (r.cleared > 0 ? `, ${r.cleared} back to uncategorized (see the review on the Transactions page)` : "") +
           "."
       );
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't re-apply the rules.");
     } finally {

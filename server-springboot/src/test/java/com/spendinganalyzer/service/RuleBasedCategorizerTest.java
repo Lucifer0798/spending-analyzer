@@ -45,6 +45,16 @@ class RuleBasedCategorizerTest {
             "OVERDRAFT FEE                   | Fees & Charges",
             "ZELLE TO JOHN SMITH             | Transfer",
             "CHASE CREDIT CARD PAYMENT       | Transfer",
+            // A bill is a bill however it's paid...
+            "TMOBILE AUTO PAY 800-937-8997   | Utilities",
+            "COMCAST CABLE AUTOPAY           | Utilities",
+            "CHASE HOME MORTGAGE AUTOPAY     | Rent/Mortgage",
+            "NETFLIX ONLINE PAYMENT          | Subscriptions",
+            // ...but what no rule knows, or names a card or a shop with one, is a card being paid off.
+            "CITI AUTOPAY PAYMENT            | Transfer",
+            "VERIZON VISA CARD AUTOPAY       | Transfer",
+            "MACYS AUTOPAY                   | Transfer",
+            "DISCOVER ONLINE PAYMENT         | Transfer",
     })
     @DisplayName("recognises common merchants by keyword")
     void recognisesCommonMerchants(String description, String expected) {
@@ -73,6 +83,8 @@ class RuleBasedCategorizerTest {
         assertThat(RuleBasedCategorizer.categorize("ACME CORP PAYROLL", "credit", BUILT_INS)).contains("Income");
         assertThat(RuleBasedCategorizer.categorize("REFUND AMAZON.COM", "credit", BUILT_INS)).contains("Income");
         assertThat(RuleBasedCategorizer.categorize("TRANSFER FROM SAVINGS", "credit", BUILT_INS)).contains("Transfer");
+        // The card's own side of being paid off, whatever the card is called.
+        assertThat(RuleBasedCategorizer.categorize("VERIZON AUTOPAY PAYMENT", "credit", BUILT_INS)).contains("Transfer");
     }
 
     @Test

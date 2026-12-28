@@ -48,7 +48,7 @@ function PairList({
  * Every matched transfer, with undo. Suggestions themselves are reviewed on the Transactions page;
  * this is where to take a decision back.
  */
-export function TransfersSection() {
+export function TransfersSection({ refreshKey, onChanged }: { refreshKey: unknown; onChanged: () => void }) {
   const [confirmed, setConfirmed] = useState<TransferPairView[]>([]);
   const [dismissed, setDismissed] = useState<TransferPairView[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -64,7 +64,8 @@ export function TransfersSection() {
       .catch(() => setError("Couldn't load transfers."));
   };
 
-  useEffect(load, []);
+  // Follows the page's reloads: undoing something in History, or a restore, changes this list too.
+  useEffect(load, [refreshKey]);
 
   const undo = async (p: TransferPairView) => {
     setBusyId(p.id);
@@ -78,7 +79,7 @@ export function TransfersSection() {
             : "Unmatched. Both sides had been recategorized since, so they keep their current categories."
           : "That pair can be suggested again."
       );
-      load();
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Undo failed.");
     } finally {

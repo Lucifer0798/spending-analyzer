@@ -5,16 +5,21 @@ import com.spendinganalyzer.model.ParsedTransaction;
 import com.spendinganalyzer.model.Transaction;
 import com.spendinganalyzer.service.AmountSearch;
 import com.spendinganalyzer.service.MerchantNormalizer;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -60,6 +65,11 @@ public class TransactionRepository {
         return rs.wasNull() ? null : v;
     }
 
+    /**
+     * In one transaction, so an import is all there or not at all -- and quick: on their own, SQLite
+     * syncs every row to disk, and 5,000 took nine seconds rather than under one.
+     */
+    @Transactional
     public void insertBatch(List<ParsedTransaction> transactions, String batchId, long accountId) {
         String sql = """
                 INSERT INTO transactions (date, description, amount, type, category, category_source, upload_batch_id, account_id, external_id)
@@ -267,9 +277,11 @@ public class TransactionRepository {
      * "50% off" matches that literal text rather than being read as a wildcard pattern.
      *
      * <p>A term matching a merchant's name also finds every description that is that merchant --
-     * searching "Amazon" finds "AMZN MKTP US*2K4" once that's been named Amazon. The key is
-     * computed in Java ({@link MerchantNormalizer}), so those descriptions are worked out here and
-     * matched exactly; that only runs when some name matches.
+     * searching "Amazon" finds "AMZN MKTP US*2K4" once that's been named Amazon. So does a term of
+     * several words that are together in a merchant's key but not in the description, which has a
+     * reference number between them: "UBER TRIP HELP.UBER.COM" is how the app itself links to
+     * "UBER TRIP 8842 HELP.UBER.COM". The key is computed in Java ({@link MerchantNormalizer}), so
+     * those descriptions are worked out here and matched exactly; that only runs when it could matter.
      *
      * <p>A term that's an amount -- {@code 42.50}, {@code >200}, {@code 10-20} -- matches charges by
      * amount too; see {@link AmountSearch}. Comparisons are amounts only; an exact amount or a range
@@ -288,7 +300,7 @@ public class TransactionRepository {
                 params.addValue("search", pattern);
                 anyOf.add("t.description LIKE :search ESCAPE '\\'");
                 anyOf.add("t.note LIKE :search ESCAPE '\\'");
-                List<String> named = descriptionsOfMerchantsNamedLike(pattern);
+                List<String> named = descriptionsOfMerchantsLike(search.trim(), pattern);
                 if (!named.isEmpty()) {
                     anyOf.add("t.description IN (:namedDescriptions)");
                     params.addValue("namedDescriptions", named);
@@ -311,12 +323,17 @@ public class TransactionRepository {
         }
     }
 
-    private List<String> descriptionsOfMerchantsNamedLike(String pattern) {
+    private List<String> descriptionsOfMerchantsLike(String term, String pattern) {
         Set<String> keys = new HashSet<>(merchantNames.keysNamedLike(pattern));
-        if (keys.isEmpty()) return List.of();
+        String words = term.toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        boolean severalWords = words.indexOf(' ') > 0;
+        if (keys.isEmpty() && !severalWords) return List.of();
         return jdbc.queryForList("SELECT DISTINCT description FROM transactions", new MapSqlParameterSource(), String.class)
                 .stream()
-                .filter(d -> keys.contains(MerchantNormalizer.normalize(d)))
+                .filter(d -> {
+                    String key = MerchantNormalizer.normalize(d);
+                    return keys.contains(key) || severalWords && key.contains(words);
+                })
                 .toList();
     }
 
@@ -506,6 +523,17 @@ public class TransactionRepository {
                   split_share = :splitShare, split_note = :splitNote, note = :note
                 WHERE id = :id
                 """, storedColumns(t));
+    }
+
+    /**
+     * Turns dates the right way around that were read month first in a day-first statement, by running
+     * V35 again -- for a backup from before it, restored since. Changes nothing where nothing is wrong.
+     */
+    public void repairMisreadDates() {
+        jdbc.getJdbcTemplate().execute((ConnectionCallback<Void>) connection -> {
+            ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/V35__day_first_dates.sql"));
+            return null;
+        });
     }
 
     /** Ids of every row an upload added -- what undoing that import removes. */

@@ -70,7 +70,10 @@ public class GoalController {
         return ResponseEntity.ok(goals.create(name, targetAmount, targetDate, currency.toUpperCase()));
     }
 
-    /** Every field is optional; currency is fixed at creation — see {@link GoalRepository#update}. */
+    /**
+     * Every field is optional, and a {@code target_date} of null or "" takes the deadline off;
+     * currency is fixed at creation — see {@link GoalRepository#update}.
+     */
     @PatchMapping("/{id}")
     public ResponseEntity<?> update(@PathVariable long id, @RequestBody Map<String, Object> body) {
         if (goals.findById(id).isEmpty()) {
@@ -80,6 +83,8 @@ public class GoalController {
         String name = body.get("name") instanceof String s && !s.isBlank() ? s.trim() : null;
         Double targetAmount = body.get("target_amount") instanceof Number n ? n.doubleValue() : null;
         String targetDate = asTrimmedString(body.get("target_date"));
+        Object rawDate = body.get("target_date");
+        boolean removeTargetDate = body.containsKey("target_date") && (rawDate == null || rawDate.toString().isBlank());
 
         if (targetAmount != null && targetAmount <= 0) {
             return ResponseEntity.badRequest().body(new ErrorResponse("target_amount must be greater than zero."));
@@ -87,12 +92,12 @@ public class GoalController {
         if (targetDate != null && !isValidDate(targetDate)) {
             return ResponseEntity.badRequest().body(new ErrorResponse("target_date must be in YYYY-MM-DD form."));
         }
-        if (name == null && targetAmount == null && targetDate == null) {
+        if (name == null && targetAmount == null && targetDate == null && !removeTargetDate) {
             return ResponseEntity.badRequest().body(new ErrorResponse(
                     "Nothing to update. Supply at least one of: name, target_amount, target_date."));
         }
 
-        goals.update(id, name, targetAmount, targetDate);
+        goals.update(id, name, targetAmount, targetDate, removeTargetDate);
         return ResponseEntity.ok(goals.findById(id).orElseThrow());
     }
 

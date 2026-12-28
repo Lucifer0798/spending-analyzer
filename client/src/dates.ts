@@ -49,7 +49,11 @@ export function isoDate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Today, as ISO. */
+/**
+ * Today where you are, as ISO -- the one date that does depend on the time zone: at 2 a.m. in India
+ * it's still yesterday in UTC.
+ */
 export function todayIso() {
-  return isoDate(new Date());
+  const now = new Date();
+  return isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())));
 }

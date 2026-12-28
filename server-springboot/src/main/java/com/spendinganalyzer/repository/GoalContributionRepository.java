@@ -4,6 +4,7 @@ import com.spendinganalyzer.model.GoalContribution;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.util.HashMap;
@@ -67,6 +68,7 @@ public class GoalContributionRepository {
     }
 
     public GoalContribution add(long goalId, double amount, String date, String note) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
                 INSERT INTO goal_contributions (goal_id, amount, date, note)
                 VALUES (:goalId, :amount, :date, :note)
@@ -75,10 +77,9 @@ public class GoalContributionRepository {
                         .addValue("goalId", goalId)
                         .addValue("amount", amount)
                         .addValue("date", date)
-                        .addValue("note", note));
-        Long id = jdbc.getJdbcTemplate().queryForObject("SELECT last_insert_rowid()", Long.class);
+                        .addValue("note", note), keys, new String[]{"id"});
         return jdbc.query("SELECT * FROM goal_contributions WHERE id = :id",
-                        new MapSqlParameterSource("id", id), ROW_MAPPER)
+                        new MapSqlParameterSource("id", keys.getKey().longValue()), ROW_MAPPER)
                 .stream().findFirst().orElseThrow();
     }
 

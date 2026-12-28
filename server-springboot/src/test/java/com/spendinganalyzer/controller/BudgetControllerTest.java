@@ -24,6 +24,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.tuple;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -243,6 +244,9 @@ class BudgetControllerTest {
         assertThat(summary.budgets()).isEmpty();
         assertThat(summary.currency()).isNull();
         assertThat(summary.mixedCurrencies()).isTrue();
+        // The target is still set, so Manage can show it, change it or clear it.
+        assertThat(summary.saved()).extracting(Budget::category, Budget::monthlyLimit)
+                .containsExactly(tuple("Groceries", 500.0));
 
         // A single account is unaffected — the mismatch only exists across "all accounts".
         assertThat(controller.list(1L, "2026-06").mixedCurrencies()).isFalse();
@@ -366,6 +370,44 @@ class BudgetControllerTest {
         BudgetProgress p = progressFor("Groceries", "2026-06");
         assertThat(p.rolloverCarryIn()).isEqualTo(-50.0);
         assertThat(p.monthlyLimit()).isEqualTo(0.0); // 50 base - 50 carried-in deficit
+    }
+
+    @Test
+    @DisplayName("overspending more than the next month's whole target leaves it over before anything is spent")
+    void rolloverPastTheWholeLimit() {
+        budgets.upsert("Groceries", 50.0, null, null, null, null, "2026-05");
+
+        // May 50 - 100, June 50 - 400: July starts at 50 - 400 = -350.
+        BudgetProgress july = progressFor("Groceries", "2026-07");
+        assertThat(july.monthlyLimit()).isEqualTo(-350.0);
+        assertThat(july.percentUsed()).isEqualTo(100.0);
+        assertThat(july.status()).isEqualTo("over");
+    }
+
+    @Test
+    @DisplayName("overspending exactly the next month's target leaves nothing to spend, rather than endless percent")
+    void rolloverOfExactlyTheLimit() {
+        budgets.upsert("Groceries", 200.0, null, null, null, null, "2026-06");
+
+        BudgetProgress july = progressFor("Groceries", "2026-07");
+        assertThat(july.monthlyLimit()).isZero();
+        assertThat(july.percentUsed()).isEqualTo(100.0);
+        assertThat(july.status()).isEqualTo("near");
+    }
+
+    @Test
+    @DisplayName("spending exactly the target isn't over it, however the cents add up")
+    void exactlyTheTargetIsNotOver() {
+        // 275 with 109.42 left over from June is 384.42 -- or, in floating point, a hair less.
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-06-05", "FARES", 165.58, "debit", "Transportation"),
+                new ParsedTransaction("2026-07-06", "FARES", 384.42, "debit", "Transportation")
+        ), "cents-batch", 1L);
+        budgets.upsert("Transportation", 275.0, null, null, null, null, "2026-06");
+
+        BudgetProgress july = progressFor("Transportation", "2026-07");
+        assertThat(july.remaining()).isZero();
+        assertThat(july.status()).isEqualTo("near");
     }
 
     @Test
@@ -509,6 +551,23 @@ class BudgetControllerTest {
         assertThat(p.period()).isEqualTo("weekly");
         assertThat(p.periodStart()).isEqualTo(monday.toString());
         assertThat(p.periodEnd()).isEqualTo(sunday.toString());
+    }
+
+    @Test
+    @DisplayName("in the month the record ends in, a weekly budget measures its last week, not the month's")
+    void weeklyBudgetInTheMonthInProgress() {
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-08-04", "TUESDAY SHOP", 40.00, "debit", "Groceries"),
+                new ParsedTransaction("2026-08-06", "PAYDAY", 3000.00, "credit", "Income")
+        ), "weekly-in-progress-batch", 1L);
+        controller.set(bodyWithPeriod("Groceries", 100, "weekly"));
+
+        BudgetProgress august = progressFor("Groceries", "2026-08");
+        assertThat(august.periodStart()).isEqualTo("2026-08-03");
+        assertThat(august.periodEnd()).isEqualTo("2026-08-09");
+        assertThat(august.spent()).isEqualTo(40.0);
+        // An earlier month is over, so its last week it is.
+        assertThat(progressFor("Groceries", "2026-06").periodStart()).isEqualTo("2026-06-29");
     }
 
     @Test

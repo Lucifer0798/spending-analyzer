@@ -84,17 +84,27 @@ public class UploadController {
             return ResponseEntity.badRequest()
                     .body(new ErrorResponse("Account " + targetAccountId + " does not exist."));
         }
+        if (account.get().archived()) {
+            // Out of sight everywhere an account can be picked, so a statement landing there would
+            // seem to vanish.
+            return ResponseEntity.badRequest().body(new ErrorResponse(account.get().name()
+                    + " is archived. Unarchive it under Manage → Accounts, or import into another account."));
+        }
 
         String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
         var columnMapping = new FileParsingService.ColumnMapping(
                 dateColumn, descriptionColumn, amountColumn, debitColumn, creditColumn, categoryColumn);
         List<ParsedTransaction> parsed;
+        int unreadable = 0;
 
         try {
-            if (name.endsWith(".csv")) {
-                parsed = fileParsingService.parseCsv(file.getInputStream(), columnMapping);
-            } else if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
-                parsed = fileParsingService.parseExcel(file.getInputStream(), columnMapping);
+            if (name.endsWith(".csv") || name.endsWith(".xlsx") || name.endsWith(".xls")) {
+                String currency = account.get().currency();
+                FileParsingService.ParsedFile read = name.endsWith(".csv")
+                        ? fileParsingService.readCsv(file.getInputStream(), columnMapping, currency)
+                        : fileParsingService.readExcel(file.getInputStream(), columnMapping, currency);
+                parsed = read.transactions();
+                unreadable = read.unreadable();
             } else if (OFX_EXTENSIONS.stream().anyMatch(name::endsWith)) {
                 OfxParser.Statement statement = ofxParser.parse(file.getInputStream());
                 String accountCurrency = account.get().currency();
@@ -107,6 +117,7 @@ public class UploadController {
                                     + statement.currency() + " account instead."));
                 }
                 parsed = statement.transactions();
+                unreadable = statement.unreadable();
             } else {
                 return ResponseEntity.badRequest()
                         .body(new ErrorResponse("Unsupported file type. Upload a .csv, .xlsx, .ofx or .qfx file."));
@@ -123,7 +134,10 @@ public class UploadController {
         }
 
         if (parsed.isEmpty()) {
-            return ResponseEntity.badRequest().body(new ErrorResponse("No valid transactions found in the file."));
+            return ResponseEntity.badRequest().body(new ErrorResponse(unreadable == 0
+                    ? "No transactions found in the file."
+                    : "None of the file's " + unreadable + " row" + (unreadable == 1 ? "" : "s")
+                            + " could be read. Each needs a date, a description and an amount."));
         }
 
         List<ParsedTransaction> toInsert = parsed;
@@ -161,6 +175,7 @@ public class UploadController {
                 toInsert.size(),
                 (int) preCategorized,
                 skipped,
+                unreadable,
                 parsed.size(),
                 targetAccountId,
                 account.get().name(),

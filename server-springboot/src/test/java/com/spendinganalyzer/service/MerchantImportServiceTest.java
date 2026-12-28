@@ -11,6 +11,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -193,5 +194,28 @@ class MerchantImportServiceTest {
                     assertThat(errors).hasSize(MerchantImportService.MAX_REPORTED_ERRORS + 1);
                     assertThat(errors.get(errors.size() - 1)).isEqualTo("…and 3 more.");
                 });
+    }
+
+    @Test
+    @DisplayName("a quotation mark that's never closed is refused in plain words, not as a server error -- in the header too")
+    void refusesUnclosedQuotationMark() {
+        for (String broken : List.of(
+                "merchant_key,category\nGYM,Healthcare\nNETFLIX,\"Subscriptions\nSPOTIFY,Subscriptions\n",
+                "merchant_key,category\nGYM,Healthcare\nNETFLIX,\"Sub\"scriptions\n",
+                "merchant_key,\"category\nGYM,Healthcare\n")) {
+            assertThatThrownBy(() -> parse(broken))
+                    .isInstanceOf(MerchantImportService.ImportException.class)
+                    .hasMessage("Couldn't read the file as CSV: just after line " + (broken.contains("NETFLIX") ? 2 : 1)
+                            + " there's a quotation mark (\") that's never closed, or has more text after it.");
+        }
+    }
+
+    @Test
+    @DisplayName("a file saved by Excel as plain CSV keeps the accents in merchant names")
+    void readsWindows1252() throws Exception {
+        var rules = service.parse(new ByteArrayInputStream(
+                "merchant_key,category\nCAFÉ NOIR,Groceries\n".getBytes(Charset.forName("windows-1252"))));
+
+        assertThat(rules).extracting(MerchantImportService.ImportedRule::merchantKey).containsExactly("CAFÉ NOIR");
     }
 }

@@ -8,7 +8,6 @@ import com.spendinganalyzer.dto.MonthlyTotal;
 import com.spendinganalyzer.dto.YearReview;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,10 +26,6 @@ import java.util.TreeSet;
 public class YearReviewService {
 
     static final int TOP_N = 5;
-    /** A record starting within this many days of a month's start covers that month. */
-    static final int START_SLACK_DAYS = 6;
-    /** ...and one ending within this many days of a month's end: statements rarely close on the 31st. */
-    static final int END_SLACK_DAYS = 3;
 
     private final StatsService stats;
 
@@ -104,7 +99,7 @@ public class YearReviewService {
             // either, so 27 days of this October aren't set against all 31 of last October's.
             Set<Integer> thisMonths = monthNumbers(incomeByMonth, spendByMonth);
             Set<Integer> thoseMonths = monthNumbers(previousIncome, previousSpend);
-            Set<String> partial = partialMonths(accountId);
+            Set<String> partial = stats.partialMonths(accountId, null);
             int y = year;
             List<Integer> shared = thisMonths.stream()
                     .filter(m -> thoseMonths.contains(m)
@@ -163,12 +158,11 @@ public class YearReviewService {
     }
 
     /**
-     * The month with the least spend, of those with any -- leaving out a month only partly on record:
-     * the one the record ends in, unless it ends on that month's last day, and the one it starts in,
-     * when it starts more than {@link #START_SLACK_DAYS} days in. Null with fewer than two left.
+     * The month with the least spend, of those with any -- leaving out a month only partly on record
+     * ({@link StatsService#partialMonths}). Null with fewer than two left.
      */
     private MonthlyTotal quietest(Long accountId, int year, Map<String, Double> spendByMonth) {
-        Set<String> partial = partialMonths(accountId);
+        Set<String> partial = stats.partialMonths(accountId, null);
         List<MonthlyTotal> candidates = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
             String key = monthKey(year, m);
@@ -177,28 +171,6 @@ public class YearReviewService {
         }
         if (candidates.size() < 2) return null;
         return candidates.stream().min(Comparator.comparingDouble(MonthlyTotal::total)).orElseThrow();
-    }
-
-    /**
-     * The "YYYY-MM" months only partly on record, judged from every transaction (income included):
-     * the one the record ends in, when it ends more than {@link #END_SLACK_DAYS} days before that
-     * month's end, and the one it starts in, when it starts more than {@link #START_SLACK_DAYS} days
-     * in. A month like that can't stand as a whole month -- not the quietest, not compared.
-     */
-    private Set<String> partialMonths(Long accountId) {
-        DateRange onRecord = stats.recordRange(accountId);
-        Set<String> partial = new HashSet<>();
-        if (onRecord.to() != null) {
-            LocalDate last = LocalDate.parse(onRecord.to());
-            if (last.isBefore(YearMonth.from(last).atEndOfMonth().minusDays(END_SLACK_DAYS))) {
-                partial.add(YearMonth.from(last).toString());
-            }
-        }
-        if (onRecord.from() != null) {
-            LocalDate first = LocalDate.parse(onRecord.from());
-            if (first.getDayOfMonth() > START_SLACK_DAYS + 1) partial.add(YearMonth.from(first).toString());
-        }
-        return partial;
     }
 
     /** Month numbers (1-12) with any income or spend. */

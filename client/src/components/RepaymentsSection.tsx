@@ -12,7 +12,7 @@ const PREVIEW = 5;
  * split once it's settled and can only undo what was just done there; this is where to find an older
  * one and take it back. A payment that covered several splits is one entry, undone whole.
  */
-export function RepaymentsSection() {
+export function RepaymentsSection({ refreshKey, onChanged }: { refreshKey: unknown; onChanged: () => void }) {
   const [repayments, setRepayments] = useState<RecordedRepayment[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -25,7 +25,8 @@ export function RepaymentsSection() {
       .catch(() => setError("Couldn't load repayments."));
   };
 
-  useEffect(load, []);
+  // Follows the page's reloads: undoing something in History, or a restore, changes this list too.
+  useEffect(load, [refreshKey]);
 
   const undo = async (r: RecordedRepayment) => {
     setBusyId(r.ids[0]);
@@ -38,7 +39,7 @@ export function RepaymentsSection() {
         `Taken back${owed.length > 0 ? ` — owed again on ${owed.join(" and ")}` : ""}` +
           `${r.credit ? `, and "${r.credit.description}" counts as it's filed again` : ""}.`
       );
-      load();
+      onChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Undo failed.");
     } finally {

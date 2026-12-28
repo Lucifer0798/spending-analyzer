@@ -4,6 +4,7 @@ import com.spendinganalyzer.model.Goal;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
@@ -45,6 +46,7 @@ public class GoalRepository {
     }
 
     public Goal create(String name, double targetAmount, String targetDate, String currency) {
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update("""
                 INSERT INTO goals (name, target_amount, target_date, currency)
                 VALUES (:name, :targetAmount, :targetDate, :currency)
@@ -53,18 +55,18 @@ public class GoalRepository {
                         .addValue("name", name)
                         .addValue("targetAmount", targetAmount)
                         .addValue("targetDate", targetDate)
-                        .addValue("currency", currency));
-        Long id = jdbc.getJdbcTemplate().queryForObject("SELECT last_insert_rowid()", Long.class);
-        return findById(id != null ? id : 0).orElseThrow();
+                        .addValue("currency", currency), keys, new String[]{"id"});
+        return findById(keys.getKey().longValue()).orElseThrow();
     }
 
     /**
      * Updates the editable fields of a goal. Only non-null values are applied, so a caller can
-     * push back the target date without having to resend the whole thing. Currency isn't
+     * push back the target date without having to resend the whole thing -- which leaves
+     * {@code removeTargetDate} to say the goal has no deadline any more. Currency isn't
      * editable here -- changing it after contributions were logged in the old one would silently
      * misrepresent every past entry, so a currency change means starting a new goal.
      */
-    public boolean update(long id, String name, Double targetAmount, String targetDate) {
+    public boolean update(long id, String name, Double targetAmount, String targetDate, boolean removeTargetDate) {
         List<String> sets = new ArrayList<>();
         MapSqlParameterSource params = new MapSqlParameterSource("id", id);
 
@@ -76,9 +78,9 @@ public class GoalRepository {
             sets.add("target_amount = :targetAmount");
             params.addValue("targetAmount", targetAmount);
         }
-        if (targetDate != null) {
+        if (targetDate != null || removeTargetDate) {
             sets.add("target_date = :targetDate");
-            params.addValue("targetDate", targetDate);
+            params.addValue("targetDate", removeTargetDate ? null : targetDate);
         }
         if (sets.isEmpty()) return false;
         sets.add("updated_at = datetime('now')");

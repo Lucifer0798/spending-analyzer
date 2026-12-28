@@ -3,7 +3,7 @@ import { fetchDailySpend, fetchRecurring } from "../api";
 import type { DailySpend, DateRangeValue, RecurringSeries } from "../types";
 import { currency, currencyPrecise } from "../format";
 import { upcomingBills, type UpcomingBill } from "../upcomingBills";
-import { addDays } from "../dates";
+import { addDays, todayIso } from "../dates";
 
 interface Props {
   accountId: number | null;
@@ -18,11 +18,6 @@ const STEPS = 5;
 const BILL_HORIZON_DAYS = 60;
 /** How far ahead the "Upcoming bills" list reaches -- the calendar itself shows the full horizon. */
 const LIST_DAYS = 30;
-
-function todayIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 function monthKey(date: string) {
   return date.slice(0, 7);
@@ -131,11 +126,16 @@ export function SpendingCalendar({ accountId, range, onOpenDay }: Props) {
   const monthTotal = monthDays.reduce((sum, d) => sum + d.total, 0);
   const busiest = monthDays.reduce<(typeof monthDays)[number] | null>((best, d) => (!best || d.total > best.total ? d : best), null);
   // Average per weekday across every such day in the month, zero-spend days included -- "Saturdays
-  // average $X" should mean every Saturday, not just the ones something was bought on.
+  // average $X" should mean every Saturday, not just the ones something was bought on. Only the days
+  // the figures cover, though: a Saturday still to come, not imported yet, or outside the date filter
+  // isn't one without spend.
+  const covered = (d: string) =>
+    [range.from, data.recordFrom].every((from) => !from || d >= from) &&
+    [range.to, data.recordTo].every((to) => !to || d <= to);
   const weekdayAverages = WEEKDAYS.map((_, wd) => {
-    const ofWeekday = dates.filter((_, i) => (offset + i) % 7 === wd);
+    const ofWeekday = dates.filter((d, i) => (offset + i) % 7 === wd && covered(d));
     const total = ofWeekday.reduce((sum, d) => sum + (byDate.get(d)?.total ?? 0), 0);
-    return ofWeekday.length ? total / ofWeekday.length : 0;
+    return ofWeekday.length ? total / ofWeekday.length : null;
   });
 
   const isFutureMonth = month > monthKey(today);
@@ -234,7 +234,7 @@ export function SpendingCalendar({ accountId, range, onOpenDay }: Props) {
           <tr>
             {weekdayAverages.map((avg, i) => (
               <td key={WEEKDAYS[i]} className="pt-1 text-center text-[10px] text-slate-500" title={`Average per ${WEEKDAYS[i]} this month`}>
-                {currency(avg, 0, cur)}
+                {avg === null ? "–" : currency(avg, 0, cur)}
               </td>
             ))}
           </tr>

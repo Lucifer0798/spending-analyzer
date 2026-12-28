@@ -135,6 +135,8 @@ public class BackupService {
             int splitRepayments
     ) {}
 
+    /** In one transaction, so a change saved halfway through can't leave its pieces out of step with each other. */
+    @Transactional
     public BackupData export() {
         return new BackupData(
                 BackupData.CURRENT_VERSION,
@@ -168,6 +170,7 @@ public class BackupService {
      * Wipes every table a backup covers and reloads it exactly as exported, ids included.
      * {@code predictions_cache} is cleared too even though it isn't part of the backup itself:
      * whatever forecast it held describes a dataset that, after this, may no longer exist.
+     * The one thing not kept as it was: dates misread before V35, which the file may be older than.
      */
     @Transactional
     public BackupSummary restore(BackupData data) {
@@ -195,6 +198,7 @@ public class BackupService {
         // History describes the dataset being replaced; undoing any of it now would be nonsense.
         changeLog.clear();
         predictionsCache.deleteAll();
+        transactions.repairMisreadDates();
 
         return new BackupSummary(
                 data.accounts().size(),

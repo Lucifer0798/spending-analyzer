@@ -80,24 +80,22 @@ public class AuthController {
 
         String caller = request.getRemoteAddr();
         Optional<Duration> locked = attemptLimiter.lockedFor(caller);
-        if (locked.isPresent()) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, locked.get().toSeconds())))
-                    .body(new ErrorResponse("Too many failed attempts. Try again in "
-                            + humanize(locked.get()) + "."));
-        }
+        if (locked.isPresent()) return tooManyAttempts(locked.get());
 
         String password = body.get("password") instanceof String s ? s : "";
         if (password.isBlank()) {
             return ResponseEntity.badRequest().body(new ErrorResponse("Password is required."));
         }
 
+        // Checked again as this attempt is counted: others may have used up the rest meanwhile.
+        locked = attemptLimiter.begin(caller);
+        if (locked.isPresent()) return tooManyAttempts(locked.get());
+
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(SecurityConfig.USERNAME, password));
         } catch (AuthenticationException e) {
-            attemptLimiter.recordFailure(caller);
             // Deliberately vague: there is one account, so the only thing a caller can be told
             // apart is whether they guessed the password.
             return ResponseEntity.status(401).body(new ErrorResponse("Incorrect password."));
@@ -119,6 +117,12 @@ public class AuthController {
         contextRepository.saveContext(context, request, response);
 
         return ResponseEntity.ok(Map.of("ok", true));
+    }
+
+    private static ResponseEntity<?> tooManyAttempts(Duration lockedFor) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(Math.max(1, lockedFor.toSeconds())))
+                .body(new ErrorResponse("Too many failed attempts. Try again in " + humanize(lockedFor) + "."));
     }
 
     @PostMapping("/logout")

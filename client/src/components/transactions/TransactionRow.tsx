@@ -131,7 +131,8 @@ export function TransactionRow({
       `Your share of the ${fullAmount} charge:`,
       String(t.split_share ?? t.amount)
     );
-    if (shareInput === null) return;
+    // An empty box isn't a share of nothing, which would have someone owe you the whole charge.
+    if (shareInput === null || !shareInput.trim()) return;
     const share = Number(shareInput);
     if (!Number.isFinite(share) || share < 0 || share > t.amount) {
       setError(`Split share must be a number between 0 and ${fullAmount}.`);

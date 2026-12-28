@@ -31,27 +31,34 @@ public class BudgetService {
         this.stats = stats;
     }
 
+    /**
+     * @param budgets progress against each target; empty across accounts in different currencies
+     * @param saved   every target as it was set, whether or not there's progress to show against it
+     */
     public record BudgetSummary(
             String month,
             List<BudgetProgress> budgets,
             double totalLimit,
             double totalSpent,
             String currency,
-            boolean mixedCurrencies
+            boolean mixedCurrencies,
+            List<Budget> saved
     ) {}
 
     public BudgetSummary progress(Long accountId, String requestedMonth) {
         String month = resolveMonth(accountId, requestedMonth);
         String currency = stats.resolveCurrency(accountId);
+        List<Budget> saved = budgets.findAll();
 
         // "All accounts" spanning more than one currency has no single unit for a target or a
         // total spent — a limit set once can't be compared against spend in two currencies at
         // once, so this asks for one account instead of showing a number that mixes them.
         if (currency == null) {
-            return new BudgetSummary(month, List.of(), 0, 0, null, true);
+            return new BudgetSummary(month, List.of(), 0, 0, null, true, saved);
         }
 
         YearMonth measuredMonth = YearMonth.parse(month);
+        LocalDate weekAnchor = weekAnchor(measuredMonth, stats.recordRange(accountId).to());
         // Every budget sharing the same measured range (almost always true for the common case of
         // several monthly budgets) reuses one query instead of repeating it per budget.
         Map<DateRange, Map<String, Double>> spendByRange = new HashMap<>();
@@ -64,9 +71,9 @@ public class BudgetService {
         double totalLimit = 0;
         double totalSpent = 0;
 
-        for (Budget budget : budgets.findAll()) {
+        for (Budget budget : saved) {
             boolean monthly = Budget.MONTHLY.equals(budget.period());
-            DateRange periodRange = periodRange(budget, measuredMonth);
+            DateRange periodRange = periodRange(budget, measuredMonth, weekAnchor);
             Map<String, Double> spentInRange =
                     spendByRange.computeIfAbsent(periodRange, r -> spendByCategory(accountId, r));
             double used = spentInRange.getOrDefault(budget.category(), 0.0);
@@ -75,7 +82,7 @@ public class BudgetService {
             // budget measures a week or a quarter instead — the raw target is the whole limit.
             double carryIn = monthly ? rolloverCarryIn(accountId, budget, measuredMonth, spendByMonth) : 0.0;
             double limit = (monthly ? effectiveLimit(budget, measuredMonth) : budget.monthlyLimit()) + carryIn;
-            double percent = (used / limit) * 100;
+            double percent = percentUsed(used, limit);
 
             rows.add(new BudgetProgress(
                     budget.id(),
@@ -85,7 +92,7 @@ public class BudgetService {
                     Money.round2(used),
                     Money.round2(limit - used),
                     Money.round2(percent),
-                    status(percent),
+                    status(used, limit, percent),
                     budget.escalationType(),
                     budget.escalationValue(),
                     budget.escalationFrequencyMonths(),
@@ -109,7 +116,7 @@ public class BudgetService {
             }
         }
 
-        return new BudgetSummary(month, rows, Money.round2(totalLimit), Money.round2(totalSpent), currency, false);
+        return new BudgetSummary(month, rows, Money.round2(totalLimit), Money.round2(totalSpent), currency, false, saved);
     }
 
     /**
@@ -119,12 +126,22 @@ public class BudgetService {
      * weekly or quarterly budget's range still moves in step with everything else when that
      * control changes, rather than tracking today's date independently.
      */
-    private static DateRange periodRange(Budget budget, YearMonth anchorMonth) {
+    private static DateRange periodRange(Budget budget, YearMonth anchorMonth, LocalDate weekAnchor) {
         return switch (budget.period()) {
-            case Budget.WEEKLY -> weekRange(anchorMonth.atEndOfMonth());
+            case Budget.WEEKLY -> weekRange(weekAnchor);
             case Budget.QUARTERLY -> quarterRange(anchorMonth);
             default -> monthRange(anchorMonth.toString());
         };
+    }
+
+    /**
+     * The day whose week a weekly budget measures: the month's last -- or, in the month the record
+     * ends in, the last day on record. With transactions up to 10 December the week of the 31st
+     * holds nothing yet, and would call every weekly budget untouched.
+     */
+    private static LocalDate weekAnchor(YearMonth month, String recordEnds) {
+        if (recordEnds != null && YearMonth.from(LocalDate.parse(recordEnds)).equals(month)) return LocalDate.parse(recordEnds);
+        return month.atEndOfMonth();
     }
 
     /** The Monday-to-Sunday ISO week containing {@code anchorDate}. */
@@ -195,8 +212,17 @@ public class BudgetService {
         };
     }
 
-    private static String status(double percentUsed) {
-        if (percentUsed > 100) return "over";
+    /**
+     * How much of {@code limit} is used. A limit of nothing or less -- an overspent month carried in
+     * took all of this one's -- is wholly used, since no share of it means anything.
+     */
+    static double percentUsed(double used, double limit) {
+        return limit > 0 ? used / limit * 100 : 100;
+    }
+
+    /** Over is told by the amounts, to the cent, as a limit below nothing is over before anything is spent. */
+    static String status(double used, double limit, double percentUsed) {
+        if (Money.round2(used) > Money.round2(limit)) return "over";
         if (percentUsed >= NEAR_LIMIT_PERCENT) return "near";
         return "under";
     }

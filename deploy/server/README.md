@@ -120,6 +120,8 @@ Set:
 - `SITE_ADDRESS` — your public IP with dashes plus `.sslip.io`, e.g. `3-91-12-34.sslip.io`
   (no sign-up needed; [sslip.io](https://sslip.io) resolves it to that IP). Or a free
   [DuckDNS](https://www.duckdns.org) name / your own domain pointed at the IP.
+- `TZ` — your time zone, e.g. `Asia/Kolkata`, so the app's day ends at your midnight. Optional; it's
+  UTC if left empty.
 
 Start it:
 
@@ -160,7 +162,7 @@ Backups land in `Documents\SpendingAnalyzerBackups` as `spending-analyzer-backup
 run the scripts, allow local scripts once with
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
-**To restore**: sign in → **Manage → Backup → Restore**, and pick a backup file. It replaces
+**To restore**: sign in → **Manage → Backup → Import backup**, and pick a backup file. It replaces
 everything in that instance with the file's contents.
 
 ## Updating to a new version

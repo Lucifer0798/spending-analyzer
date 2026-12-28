@@ -187,6 +187,14 @@ class MonthlySummaryServiceTest {
         assertThat(thin.newestTransaction()).isEqualTo("2026-10-27");
         assertThat(thin.dataStarts()).isEqualTo("2026-09-12");
 
+        // A paycheck is on record as much as a purchase is: imported to the end, and from the start.
+        transactions.insertBatch(List.of(
+                new ParsedTransaction("2026-10-31", "PAYROLL", 3000, "credit", "Income"),
+                new ParsedTransaction("2026-09-01", "PAYROLL", 3000, "credit", "Income")), "payroll", Account.DEFAULT_ID);
+        Summary paid = october();
+        assertThat(paid.newestTransaction()).isNull();
+        assertThat(paid.dataStarts()).isNull();
+
         // Spend after the month means it was imported past its end; spend from early in the month
         // before means that one is covered.
         spend("2026-11-01", 5, "Groceries");

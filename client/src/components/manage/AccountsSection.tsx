@@ -63,8 +63,8 @@ export function AccountsSection({
                     <button
                       onClick={() => {
                         const msg = a.transactionCount > 0
-                          ? `Delete "${a.name}"? Its ${a.transactionCount} transactions will move to the Default account.`
-                          : `Delete "${a.name}"?`;
+                          ? `Delete "${a.name}"? Its ${a.transactionCount} transaction${a.transactionCount === 1 ? "" : "s"} will move to the Default account. Its logged balances and challenges are deleted, and that can't be undone.`
+                          : `Delete "${a.name}"? Its logged balances and challenges go with it, and that can't be undone.`;
                         if (confirm(msg)) {
                           run(() => deleteAccount(a.id), `Deleted "${a.name}".`);
                         }

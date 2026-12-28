@@ -28,4 +28,14 @@ public record Transaction(
         @JsonProperty("split_note") String splitNote,
         @JsonProperty("external_id") String externalId,
         String note
-) {}
+) {
+    public Transaction withCategory(String newCategory, String newSource) {
+        return new Transaction(id, date, description, amount, type, newCategory, newSource, uploadBatchId, createdAt,
+                accountId, accountName, accountCurrency, splitShare, splitNote, externalId, note);
+    }
+
+    public Transaction withAccount(Account account) {
+        return new Transaction(id, date, description, amount, type, category, categorySource, uploadBatchId, createdAt,
+                account.id(), account.name(), account.currency(), splitShare, splitNote, externalId, note);
+    }
+}
